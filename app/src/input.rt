@@ -1,16 +1,17 @@
-//! Standard input as a pipe that another program fills.
+//! A pipe that another program fills.
 
 use crate::terminal::{READABLE, answers, checked};
-use std::io::{self, IsTerminal};
+use std::fs::File;
+use std::io;
+use std::os::fd::AsRawFd;
 use std::os::linux;
 use std::time::Instant;
-
-const STDIN: u32 = 0;
 
 /// What a pipe holds.
 const PIECE: usize = 1 << 16;
 
 pub struct Input {
+    pipe: File,
     piece: Vec<u8>,
     /// The part of `piece` that was read and not yet used.
     start: usize,
@@ -18,9 +19,8 @@ pub struct Input {
 }
 
 impl Input {
-    /// `None` if standard input is the terminal.
-    pub fn new() -> Option<Input> {
-        if io::stdin().is_terminal() { None } else { Some(Input { piece: vec![0; PIECE], start: 0, end: 0 }) }
+    pub fn new(pipe: File) -> Input {
+        Input { pipe, piece: vec![0; PIECE], start: 0, end: 0 }
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -31,19 +31,17 @@ impl Input {
         self.start += count;
     }
 
-    /// Adds what comes to `bytes`, which have to leave room for it. Waits until `until`, or for ever without it. False if
-    /// nothing will come any more.
-    pub fn wait(&mut self, until: Option<Instant>) -> io::Result<bool> {
-        if let Some(until) = until {
-            let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
-            if answers([(STDIN, READABLE)], left).is_none() {
-                return Ok(true);
-            }
+    /// Adds what comes until then to `bytes`, which have to leave room for it. False if nothing will come any more.
+    pub fn wait(&mut self, until: Instant) -> io::Result<bool> {
+        let pipe = self.pipe.as_raw_fd() as u32;
+        let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+        if answers([(pipe, READABLE)], left).is_none() {
+            return Ok(true);
         }
         self.piece.copy_within(self.start..self.end, 0);
         self.end -= self.start;
         self.start = 0;
-        let count = checked(linux::read(STDIN, &mut self.piece[self.end..]))?;
+        let count = checked(linux::read(pipe, &mut self.piece[self.end..]))?;
         self.end += count;
         Ok(count > 0)
     }

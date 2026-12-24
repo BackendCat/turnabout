@@ -2,6 +2,7 @@
 
 #![dialect(Rust)]
 
+mod ffmpeg;
 mod film;
 mod input;
 mod lightbox;
@@ -15,15 +16,16 @@ use film::Film;
 use lightbox::Lightbox;
 use look::Look;
 use open::{Opened, open};
-use plain::plain;
+use raisedot::one_column;
 use room::Room;
 use solid::knot;
 use stage::{MOST_CELLS, Scene, Stage, view_bytes};
 use std::ffi::OsString;
-use std::io::{self, IsTerminal};
+use std::io::{self, ErrorKind, IsTerminal};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::process::ExitCode;
+use std::signal::Signal;
 use turntable::Turntable;
 
 const USAGE: &str = "\
@@ -31,6 +33,7 @@ Shows photos, turning 3D models and films in the terminal.
 
   turnabout photo.jpg    a photo: PNG, JPEG
   turnabout model.glb    a model: GLB, OBJ, STL
+  turnabout film.mp4     a film, by the ffmpeg in your PATH
   turnabout              a built-in model
   turnabout -            a film from a pipe, as ffmpeg writes it:
 
@@ -45,14 +48,17 @@ Options
 
 Keys
   drag, arrows           turn a model, move a photo
+  arrows                 jump in a film: 10 seconds to the side, a minute up and down
   wheel, + and -         closer and farther
   space                  stop a model or a film, and let it go
   m                      draw it another way
-  r                      start again (not a film)
+  r                      start again
   q, Escape, Ctrl+C      leave
 ";
 
-const VERSION: &str = "turnabout 0.1.0\n";
+const VERSION: &str = "turnabout 0.2.0\n";
+
+const UNKNOWN: &str = "not a picture or model that I know";
 
 struct Request {
     path: Option<OsString>,
@@ -65,6 +71,10 @@ struct Request {
 const LICENSES: &str = include_str!("licenses.txt");
 
 fn main() -> ExitCode {
+    if let Err(error) = terminal::fill_streams() {
+        terminal::complain(&error.to_string());
+        return ExitCode::FAILURE;
+    }
     let words: Vec<OsString> = std::env::args_os().skip(1).collect();
     let has = |option: &str| words.iter().any(|word| word.as_bytes() == option.as_bytes());
     let result = if has("--help") || has("-h") {
@@ -100,16 +110,16 @@ fn request(words: &[OsString]) -> Result<Request, String> {
             request.is_printed = true;
         } else if word == b"--as" {
             let name = words.next().ok_or("--as needs blocks, dots, ascii, lines or pixels")?;
-            let name = plain(name.as_bytes());
+            let name = one_column(&name.to_string_lossy());
             request.look = Some(Look::named(&name).ok_or_else(|| format!("there is no look {name}; try --help"))?);
         } else if word == b"--size" {
             let size = words.next().ok_or("--size needs a size such as 80x24")?;
-            let size = plain(size.as_bytes());
+            let size = one_column(&size.to_string_lossy());
             request.size = Some(parsed_size(&size).ok_or_else(|| {
                 format!("--size takes a size such as 80x24, up to {}x{}, not {size}", MOST_CELLS.0, MOST_CELLS.1)
             })?);
         } else if word.starts_with(b"--") {
-            return Err(format!("there is no option {}; try --help", plain(word)));
+            return Err(format!("there is no option {}; try --help", one_column(&String::from_utf8_lossy(word))));
         } else if request.path.is_some() {
             return Err(String::from("only one file at a time"));
         } else {
@@ -133,23 +143,40 @@ fn run(mut request: Request) -> Result<ExitCode, String> {
     let is_interactive = io::stdout().is_terminal() && (is_film || io::stdin().is_terminal());
     request.is_printed = request.is_printed || !is_interactive;
     if is_film {
-        let film = Film::open(&room).map_err(|error| format!("standard input: {error}"))?;
-        return show(film, false, &request, &room);
+        if io::stdin().is_terminal() {
+            return Err(String::from("standard input: a film has to come through a pipe; see --help"));
+        }
+        return show(Film::of_input(&room), false, &request, &room);
     }
 
-    let (name, opened) = match &request.path {
-        Some(path) => {
-            let path = Path::new(path);
-            let opened = open(path, &room)
-                .map_err(|error| format!("{}: {error}", plain(path.as_os_str().as_bytes())))?;
-            (plain(path.file_name().unwrap_or(path.as_os_str()).as_bytes()), opened)
-        }
-        None => (String::from("knot"), Opened::Model(knot())),
+    let Some(path) = &request.path else {
+        return show(Turntable::new(String::from("knot"), knot()), false, &request, &room);
     };
-
-    match opened {
+    let path = Path::new(path);
+    let of_file = |error: String| format!("{}: {error}", one_column(&path.to_string_lossy()));
+    let name = one_column(&path.file_name().unwrap_or(path.as_os_str()).to_string_lossy());
+    match open(path, &room).map_err(of_file)? {
         Opened::Photo(photo) => show(Lightbox::new(name, photo), true, &request, &room),
         Opened::Model(model) => show(Turntable::new(name, model), false, &request, &room),
+        // What was read of a pipe is gone, so no other program can start from its beginning.
+        Opened::Unknown(_) if !path.is_file() => Err(of_file(String::from(UNKNOWN))),
+        Opened::Unknown(file) => {
+            let unknown = of_file(String::from(UNKNOWN));
+            // From here on a signal can't end this program without its `ffmpeg`.
+            terminal::signals().map_err(|error| error.to_string())?;
+            match Film::of_file(name, unknown.clone(), file, &room) {
+                Ok(film) => show(film, false, &request, &room),
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    terminal::complain(&unknown);
+                    let line = ffmpeg::command(path);
+                    terminal::report(&format!(
+                        "A film needs ffmpeg. It is not in PATH, or it is a script whose interpreter is missing. By hand it is:\n\n  {line}\n"
+                    ));
+                    Ok(ExitCode::FAILURE)
+                }
+                Err(error) => Err(format!("{unknown}; ffmpeg does not start: {error}")),
+            }
+        }
     }
 }
 
@@ -158,16 +185,29 @@ fn show(mut scene: impl Scene, is_photo: bool, request: &Request, room: &Room) -
     if request.is_printed {
         let (columns, rows) = request.size.unwrap_or_else(room_above_prompt);
         room.take(view_bytes(columns, rows)).map_err(|error| error.to_string())?;
+        if !scene.is_ready()? {
+            let signals = terminal::signals().map_err(|error| error.to_string())?;
+            while !scene.is_ready()? {
+                scene.advance(0.0);
+                if let Some(signal) = terminal::asked_to_leave(&signals).map_err(|error| error.to_string())? {
+                    return Ok(ended_by(signal));
+                }
+            }
+        }
         return printed(&scene.print(look, columns, rows).render());
     }
 
     // Pixels cost far more bytes than cells, which a turning model would send thirty times a second.
     let prefers_pixels = is_photo && request.look.is_none();
     match Stage::new(scene, look, prefers_pixels, request.size, room).run()? {
-        // What a shell reports for a program that a signal ended.
-        Some(signal) => Ok(ExitCode::from(128 + signal.number() as u8)),
+        Some(signal) => Ok(ended_by(signal)),
         None => Ok(ExitCode::SUCCESS),
     }
+}
+
+/// What a shell reports for a program that a signal ended.
+fn ended_by(signal: Signal) -> ExitCode {
+    ExitCode::from(128 + signal.number() as u8)
 }
 
 /// The terminal without its last line, where the shell writes next.

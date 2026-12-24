@@ -2,7 +2,7 @@
 
 module(
     name = "turnabout",
-    version = "0.1.0",
+    version = "0.2.0",
 )
 
 bazel_dep(name = "rattle")
@@ -15,4 +15,21 @@ bazel_dep(name = "raisedot")
 local_path_override(
     module_name = "raisedot",
     path = ".cache/raisedot",
+)
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# A small library for C, linked into the program. MIT.
+http_archive(
+    name = "musl",
+    build_file_content = """
+exports_files(["configure"], visibility = ["//visibility:public"])
+filegroup(name = "files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+""",
+    sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+    strip_prefix = "musl-1.2.5",
+    urls = [
+        "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+        "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz",
+    ],
 )

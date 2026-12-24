@@ -4,6 +4,9 @@ use crate::{LONGEST_LINE, line_end};
 
 const MAGIC: &[u8] = b"YUV4MPEG2 ";
 
+/// From this height on films mostly have the colours of BT.709.
+const HIGH_DEFINITION: u16 = 720;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Format {
     pub width: u16,
@@ -15,6 +18,9 @@ pub struct Format {
     pub is_halved: bool,
     /// Whether black is 0 and white 255, and not 16 and 235.
     pub is_full_range: bool,
+    /// Whether the colours are those of BT.709, and not of BT.601. The line has no word for it, so this is what films of this
+    /// height mostly use. Whoever knows better may set it.
+    pub is_bt709: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,13 +50,21 @@ impl Format {
     }
 
     fn of_line(line: &[u8]) -> Result<Format, Refusal> {
-        let mut format =
-            Format { width: 0, height: 0, frames: 25, seconds: 1, is_halved: true, is_full_range: false };
+        let mut format = Format {
+            width: 0,
+            height: 0,
+            frames: 25,
+            seconds: 1,
+            is_halved: true,
+            is_full_range: false,
+            is_bt709: false,
+        };
         for word in line.split(|&byte| byte == b' ') {
             if let Some((&name, value)) = word.split_first() {
                 format.read(name, value)?;
             }
         }
+        format.is_bt709 = format.height >= HIGH_DEFINITION;
         if format.width == 0 || format.height == 0 { Err(Refusal::Broken) } else { Ok(format) }
     }
 

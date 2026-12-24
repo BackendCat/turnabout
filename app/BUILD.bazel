@@ -1,19 +1,21 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_join")
 
 package(default_visibility = ["//visibility:public"])
 
 rattle_binary(
-    name = "turnabout",
+    name = "turnabout.linked",
+    cc_deps = [],
     const_eval = True,
     o3 = True,
     # The standard library's contract refuses the call that turns off a terminal's line editing. The readers in
-    # third_party came without their proofs. Every other crate below builds with proofs too.
+    # third_party came without their proofs, and `child` calls C. Every other crate below builds with proofs too.
     proved = False,
     deps = [
+        "//child",
         "//keys",
         "//photo",
-        "//plain",
         "//room",
+        "//shell",
         "//third_party/ratshade/img_dec",
         "//third_party/ratshade/mesh_io",
         "//y4m",
@@ -22,4 +24,30 @@ rattle_binary(
         "@raisedot//solid",
         "@rattle//library/std",
     ],
+)
+
+# `child` needs C's library, and a program with foreign code is linked with the system's, which is dynamic. This links the same
+# code with musl, so that the program stays one file for every Linux.
+genrule(
+    name = "libc",
+    srcs = [
+        ":turnabout.linked.imports",
+        "@musl//:configure",
+        "@musl//:files",
+    ],
+    outs = ["libc_image"],
+    cmd = """
+        imports=$$PWD/$(execpath :turnabout.linked.imports) image=$$PWD/$@
+        cp -rL $$(dirname $(execpath @musl//:configure)) $(@D)/musl && cd $(@D)/musl
+        { ./configure --disable-shared CFLAGS=-Os && make -j4 lib/libc.a lib/rcrt1.o lib/crti.o lib/crtn.o; } > log 2>&1 || { cat log; exit 1; }
+        gcc -static-pie -nostdlib -s -o $$image lib/rcrt1.o lib/crti.o $$imports lib/libc.a -lgcc lib/crtn.o
+    """,
+    executable = True,
+)
+
+rattle_join(
+    name = "turnabout",
+    crate = ":turnabout.linked.crate",
+    image = ":libc",
+    o3 = True,
 )

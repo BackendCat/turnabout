@@ -1,92 +1,280 @@
-//! A film from standard input, as `ffmpeg` writes it. It runs by the clock: a frame that comes late is dropped, and one that
+//! A film as frames from a pipe, which `ffmpeg` writes. It runs by the clock: a frame that comes late is dropped, and one that
 //! comes early waits in the pipe, which makes the other program wait too.
 
+use crate::ffmpeg::{self, Report};
 use crate::input::Input;
 use crate::look::Look;
 use crate::stage::{Scene, centred};
+use child::Child;
 use keys::Event;
 use raisedot::{Frame, Picture};
 use room::Room;
+use std::fs::File;
+use std::io;
+use std::os::fd::FromRawFd;
+use std::thread;
 use std::time::{Duration, Instant};
 use y4m::{Format, Frames, Refusal};
 
 /// How long the keys may have to wait while frames are read.
 const PATIENCE: Duration = Duration::from_millis(15);
 
-pub struct Film {
+/// How long the other program may take to end after its last byte.
+const GRACE: Duration = Duration::from_millis(300);
+
+/// How long a jump may go on without a picture when another one is wanted.
+const SOON: Duration = Duration::from_secs(1);
+
+/// How many seconds the frames may stay behind the clock.
+const MOST_LATE: f64 = 1.0;
+
+/// How many seconds the arrows jump, to the side and up or down.
+const STEP: f64 = 10.0;
+const LEAP: f64 = 60.0;
+
+/// The frames from one place of the film on.
+struct Stream {
     input: Input,
-    frames: Frames,
+    /// `None` until the format is known.
+    frames: Option<Frames>,
     /// How many frames have come whole.
     come: u64,
-    /// How long the film has run.
-    seconds: f64,
-    is_stopped: bool,
-    /// What ended it.
-    end: Option<&'static str>,
+    /// The second of the film at which it begins.
+    start: f64,
+    /// How it ended, or what broke it off.
+    end: Option<Result<(), String>>,
+    /// The program that writes it, if this one started it and it still runs.
+    child: Option<Child>,
+    report: Report,
+    begun: Instant,
 }
 
-impl Film {
-    /// Waits for the first frame. The error is what is wrong with the input.
-    pub fn open(room: &Room) -> Result<Film, String> {
-        let mut input = Input::new().ok_or("a film has to come through a pipe; see --help")?;
-        let format = loop {
-            if let Some((format, used)) = Format::first(input.bytes()).map_err(meaning)? {
-                input.skip(used);
-                break format;
-            }
-            if !input.wait(None).map_err(|error| error.to_string())? {
-                return Err(String::from("over before the first frame"));
-            }
-        };
-        // Two frames are kept, and a picture of one is made.
-        let pixels = format.width as usize * format.height as usize;
-        room.take(2 * format.frame_bytes() + 3 * pixels).map_err(|error| error.to_string())?;
-
-        let frames = Frames::new(format);
-        let mut film = Film { input, frames, come: 0, seconds: 0.0, is_stopped: false, end: None };
-        while film.come == 0 {
-            film.read(None);
-            if let Some(end) = film.end {
-                return Err(format!("{end} before the first frame"));
-            }
-        }
-        Ok(film)
+impl Stream {
+    fn new(pipe: File, start: f64, child: Option<Child>) -> Stream {
+        let (input, report) = (Input::new(pipe), Report::default());
+        Stream { input, frames: None, come: 0, start, end: None, child, report, begun: Instant::now() }
     }
 
-    /// Takes what is there, or waits for more, for ever if there is no `end`. Whether that made a frame whole.
-    fn read(&mut self, end: Option<Instant>) -> bool {
+    fn of_file(file: &File, start: f64) -> io::Result<Stream> {
+        let (child, pipe) = ffmpeg::start(file, start)?;
+        Ok(Stream::new(pipe, start, Some(child)))
+    }
+
+    /// Takes what is there, or waits for more until then.
+    fn read(&mut self, until: Instant, room: &Room) {
+        if let Err(error) = self.take(until, room) {
+            self.end = Some(Err(error));
+            self.child = None;
+        }
+    }
+
+    fn take(&mut self, until: Instant, room: &Room) -> Result<(), String> {
+        let Some(frames) = &mut self.frames else {
+            match Format::first(self.input.bytes()).map_err(meaning)? {
+                Some((format, used)) => {
+                    self.input.skip(used);
+                    self.frames = Some(Frames::new(self.accepted(format, room)?));
+                }
+                None => self.fill(until)?,
+            }
+            return Ok(());
+        };
+
         if self.input.bytes().is_empty() {
-            match self.input.wait(end) {
-                Ok(true) => {}
-                Ok(false) => self.end = Some("over"),
-                Err(_) => self.end = Some("cut off"),
-            }
+            return self.fill(until);
         }
-        match self.frames.take(self.input.bytes()) {
-            Ok((used, is_whole)) => {
-                self.input.skip(used);
-                self.come += is_whole as u64;
-                is_whole
-            }
-            Err(_) => {
-                self.end = Some("broken");
-                false
-            }
+        let (used, is_whole) = frames.take(self.input.bytes()).map_err(|_| meaning(Refusal::Broken))?;
+        self.input.skip(used);
+        self.come += is_whole as u64;
+        Ok(())
+    }
+
+    /// Before there is memory for the frames.
+    fn accepted(&self, mut format: Format, room: &Room) -> Result<Format, String> {
+        if self.child.is_none() {
+            room.take(bytes_of(format)).map_err(|error| error.to_string())?;
+        } else if format.width.max(format.height) > ffmpeg::LONGEST_SIDE {
+            return Err(String::from("ffmpeg gives larger frames than it was asked for"));
+        } else {
+            // It was asked for these as well.
+            format.is_bt709 = true;
         }
+        Ok(format)
+    }
+
+    fn fill(&mut self, until: Instant) -> Result<(), String> {
+        let goes_on = self.input.wait(until).map_err(|error| error.to_string())?;
+        if let Some(child) = &mut self.child {
+            self.report.add(&child.log());
+        }
+        if !goes_on {
+            self.finish()?;
+            self.end = Some(Ok(()));
+        }
+        Ok(())
+    }
+
+    /// After the last byte. The error is why there should have been more.
+    fn finish(&mut self) -> Result<(), String> {
+        let mut has_failed = false;
+        if let Some(mut child) = self.child.take() {
+            let end = Instant::now() + GRACE;
+            while !child.has_ended() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(2));
+            }
+            has_failed = child.has_failed();
+            // The end of the last line may be missing.
+            self.report.add(&(child.log() + "\n"));
+        }
+        if self.come == 0 || has_failed {
+            let said = self.report.error.as_ref().map(|error| format!("ffmpeg says: {error}"));
+            return Err(said.unwrap_or(String::from(if has_failed { "ffmpeg failed" } else { "it ends before the first frame" })));
+        }
+        if self.frames.as_ref().is_some_and(Frames::is_amid) {
+            return Err(String::from("it ends within a frame"));
+        }
+        Ok(())
+    }
+}
+
+pub struct Film<'a> {
+    name: String,
+    /// `None` for a film from standard input, which only goes forward.
+    file: Option<File>,
+    room: &'a Room,
+    /// What an error is about.
+    subject: String,
+    /// The film's length in seconds, if it is known.
+    length: Option<f64>,
+    /// Has a whole frame. `None` until the first one is there.
+    stream: Option<Stream>,
+    /// Where a jump leads that has not begun.
+    wanted: Option<f64>,
+    /// What a jump has started and has no whole frame yet, as at the very start. The last picture stays until then.
+    next: Option<Stream>,
+    /// Where the last jump found no picture.
+    missed: Option<f64>,
+    /// Why there will never be a picture.
+    failure: Option<String>,
+    /// The second that is seen.
+    seconds: f64,
+    is_stopped: bool,
+}
+
+impl<'a> Film<'a> {
+    pub fn of_input(room: &'a Room) -> Film<'a> {
+        // Nothing else here reads standard input.
+        let stream = Stream::new(unsafe { File::from_raw_fd(0) }, 0.0, None);
+        Film::new(String::from("film"), String::from("standard input: "), None, stream, room)
+    }
+
+    /// The error is why `ffmpeg` does not start.
+    pub fn of_file(name: String, unknown: String, file: File, room: &'a Room) -> io::Result<Film<'a>> {
+        // During a jump there are two streams. No frame has more bytes than these.
+        let side = ffmpeg::LONGEST_SIDE as usize;
+        room.take(2 * 9 * side * side).map_err(|error| io::Error::new(io::ErrorKind::Other, error.to_string()))?;
+        let stream = Stream::of_file(&file, 0.0)?;
+        Ok(Film::new(name, unknown + "; ", Some(file), stream, room))
+    }
+
+    fn new(name: String, subject: String, file: Option<File>, next: Stream, room: &'a Room) -> Film<'a> {
+        Film {
+            name,
+            file,
+            room,
+            subject,
+            length: None,
+            stream: None,
+            wanted: None,
+            next: Some(next),
+            missed: None,
+            failure: None,
+            seconds: 0.0,
+            is_stopped: false,
+        }
+    }
+
+    fn shown(&self) -> &Stream {
+        self.stream.as_ref().expect("nothing is asked of a film before its first picture")
+    }
+
+    fn frames(&self) -> &Frames {
+        self.shown().frames.as_ref().expect("a stream is shown from its first frame on")
     }
 
     fn frames_a_second(&self) -> f64 {
-        let format = self.frames.format();
+        let format = self.frames().format();
         format.frames as f64 / format.seconds as f64
+    }
+
+    /// The second at which the frame after the last one is due.
+    fn next_frame(&self) -> f64 {
+        self.shown().start + self.shown().come as f64 / self.frames_a_second()
     }
 
     /// The last frame as large as it fits in this many pixels.
     fn fitted(&self, width: u16, height: u16) -> Picture {
-        let format = self.frames.format();
+        let format = self.frames().format();
         // Means of whole squares cost far less than the last step, which weighs light.
         let side = (format.width / width.max(1)).max(format.height / height.max(1));
-        self.frames.picture(side).fitted(width, height)
+        self.frames().picture(side).fitted(width, height)
     }
+
+    /// The second that is seen, or the one that a jump leads to.
+    fn place(&self) -> f64 {
+        self.wanted.or(self.next.as_ref().map(|next| next.start)).unwrap_or(self.seconds)
+    }
+
+    fn jump_to(&mut self, second: f64) {
+        // So near to its end there is still a frame to show.
+        let rest = (1.0 / self.frames_a_second()).max(0.5);
+        let last = self.length.map_or(f64::INFINITY, |length| length - rest);
+        self.wanted = Some(second.min(last).max(0.0));
+        self.missed = None;
+    }
+
+    fn is_jumping(&self) -> bool {
+        self.wanted.is_some() || self.next.is_some()
+    }
+
+    /// Goes on with a jump. Whether that changed what is seen. If more jumps are wanted meanwhile, the one that has begun still
+    /// shows its frame if that comes soon, so there is something to see while a key is held.
+    fn jump(&mut self, until: Instant) -> bool {
+        let is_free = self.next.as_ref().is_none_or(|next| next.begun.elapsed() > SOON);
+        if is_free && let (Some(file), Some(second)) = (&self.file, self.wanted.take()) {
+            // The old one ends first.
+            self.next = None;
+            match Stream::of_file(file, second) {
+                Ok(stream) => self.next = Some(stream),
+                Err(_) => self.missed = Some(second),
+            }
+        }
+        let Some(mut next) = self.next.take() else {
+            return true;
+        };
+        while next.come == 0 && next.end.is_none() && Instant::now() < until {
+            next.read(until, self.room);
+        }
+        if next.come > 0 {
+            self.length = self.length.or(next.report.seconds);
+            self.seconds = next.start;
+            self.stream = Some(next);
+        } else if let Some(end) = next.end {
+            self.missed = Some(next.start);
+            if self.stream.is_none() {
+                self.failure = Some(end.err().unwrap_or_default());
+            }
+        } else {
+            self.next = Some(next);
+            return false;
+        }
+        true
+    }
+}
+
+/// What a stream from a pipe takes: two frames are kept, and a picture of one is made.
+fn bytes_of(format: Format) -> usize {
+    2 * format.frame_bytes() + 3 * (format.width as usize * format.height as usize)
 }
 
 fn meaning(refusal: Refusal) -> String {
@@ -97,45 +285,98 @@ fn meaning(refusal: Refusal) -> String {
     })
 }
 
-impl Scene for Film {
+/// In minutes and seconds.
+fn clock(seconds: f64) -> String {
+    let seconds = seconds as u64;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+impl Scene for Film<'_> {
+    fn is_ready(&self) -> Result<bool, String> {
+        match &self.failure {
+            Some(failure) => Err(format!("{}{failure}", self.subject)),
+            None => Ok(self.stream.is_some()),
+        }
+    }
+
     fn title(&self) -> (&str, String) {
-        let format = self.frames.format();
-        let seconds = self.seconds as u64;
-        let end = self.end.map_or(String::new(), |end| format!(", {end}"));
-        ("film", format!("{}:{:02}{end}  {} x {}", seconds / 60, seconds % 60, format.width, format.height))
+        let format = self.frames().format();
+        let mut end = String::from(match self.shown().end {
+            Some(Ok(())) => ", over",
+            Some(Err(_)) => ", broken off",
+            None => "",
+        });
+        if let Some(second) = self.missed {
+            end.push_str(&format!(", {} failed", clock(second)));
+        }
+        let more = match (&self.file, self.length) {
+            (None, _) => format!("{end}  {} x {}", format.width, format.height),
+            (Some(_), Some(length)) => format!(" of {}{end}", clock(length)),
+            (Some(_), None) => end,
+        };
+        (&self.name, format!("{}{more}", clock(self.place())))
     }
 
     fn hints(&self) -> &'static [(&'static str, &'static str)] {
-        &[("space", "stop")]
+        if self.file.is_some() { &[("space", "stop"), ("arrows", "jump")] } else { &[("space", "stop")] }
     }
 
     fn advance(&mut self, seconds: f32) -> bool {
-        if self.is_stopped || self.end.is_some() {
+        let until = Instant::now() + PATIENCE;
+        if self.is_jumping() {
+            return self.jump(until);
+        }
+        // One that has ended is taken away at once, also while its last frames wait in the pipe.
+        if let Some(child) = self.stream.as_mut().and_then(|stream| stream.child.as_mut()) {
+            child.has_ended();
+        }
+        if self.is_stopped || self.shown().end.is_some() {
             return false;
         }
 
         self.seconds += seconds as f64;
-        let due = (self.seconds * self.frames_a_second()) as u64 + 1;
-        let end = Instant::now() + PATIENCE;
-        let mut is_new = false;
-        while self.come < due && self.end.is_none() && Instant::now() < end {
-            is_new |= self.read(Some(end));
+        let due = ((self.seconds - self.shown().start) * self.frames_a_second()) as u64 + 1;
+        let Some(stream) = &mut self.stream else {
+            return false;
+        };
+        let come = stream.come;
+        while stream.come < due && stream.end.is_none() && Instant::now() < until {
+            stream.read(until, self.room);
         }
-        is_new || self.end.is_some()
+        let is_changed = stream.come > come || stream.end.is_some();
+        // If the other program is too slow, the clock waits for it, so that a jump starts from what is seen.
+        self.seconds = self.seconds.min(self.next_frame() + MOST_LATE);
+        is_changed
     }
 
     fn next_change(&self) -> Option<Duration> {
-        if self.is_stopped || self.end.is_some() {
+        if self.is_jumping() {
+            return Some(Duration::ZERO);
+        }
+        if self.is_stopped || self.shown().end.is_some() {
             return None;
         }
-        Some(Duration::from_secs_f64((self.come as f64 / self.frames_a_second() - self.seconds).max(0.0)))
+        Some(Duration::from_secs_f64((self.next_frame() - self.seconds).max(0.0)))
     }
 
     fn take(&mut self, event: Event) -> bool {
         if event == Event::Key(b' ') {
             self.is_stopped = !self.is_stopped;
+            return false;
         }
-        false
+        // Before the first picture there is no place to jump from.
+        if self.file.is_none() || self.stream.is_none() {
+            return false;
+        }
+        match event {
+            Event::Right => self.jump_to(self.place() + STEP),
+            Event::Left => self.jump_to(self.place() - STEP),
+            Event::Up => self.jump_to(self.place() + LEAP),
+            Event::Down => self.jump_to(self.place() - LEAP),
+            Event::Key(b'r') => self.jump_to(0.0),
+            _ => return false,
+        }
+        true
     }
 
     fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame {

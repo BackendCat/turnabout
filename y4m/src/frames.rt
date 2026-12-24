@@ -33,7 +33,8 @@ impl Frames {
         if let Some(line) = &mut self.line {
             let end = line_end(bytes);
             line.extend_from_slice(&bytes[..end.unwrap_or(bytes.len())]);
-            if line.len() > LONGEST_LINE || end.is_some() && !line.starts_with(b"FRAME") {
+            let is_marker = line.as_slice() == b"FRAME" || line.starts_with(b"FRAME ");
+            if line.len() > LONGEST_LINE || end.is_some() && !is_marker {
                 return Err(Broken);
             }
             let Some(end) = end else {
@@ -44,6 +45,8 @@ impl Frames {
         }
 
         let size = self.format.frame_bytes();
+        // No more than is counted for it: a list that grows by itself may take twice as much.
+        self.coming.reserve_exact(size.saturating_sub(self.coming.len()));
         let used = size.saturating_sub(self.coming.len()).min(bytes.len());
         self.coming.extend_from_slice(&bytes[..used]);
         if self.coming.len() < size {
@@ -53,6 +56,11 @@ impl Frames {
         self.coming.clear();
         self.line = Some(Vec::new());
         Ok((used, true))
+    }
+
+    /// Whether a frame has begun that is not whole yet.
+    pub fn is_amid(&self) -> bool {
+        !self.line.as_ref().is_some_and(Vec::is_empty)
     }
 
     /// The bytes of the last whole frame. None before the first.

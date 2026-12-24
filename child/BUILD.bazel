@@ -3,12 +3,17 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 package(default_visibility = ["//visibility:public"])
 
 rattle_library(
-    name = "plain",
+    name = "child",
+    cc_deps = [],
+    # It calls C's library, and no proof reaches that.
+    proved = False,
     deps = ["@rattle//library/std"],
 )
 
 rattle_test(
-    name = "plain_test",
+    name = "child_test",
     size = "small",
-    crate = ":plain",
+    cc_deps = [],
+    crate = ":child",
+    proved = False,
 )

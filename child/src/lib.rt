@@ -1,0 +1,220 @@
+//! Another program that writes into a pipe. Rattle's library cannot start one, so this asks C's.
+
+#![dialect(Rust)]
+
+#[cfg(test)]
+mod tests;
+
+use std::env;
+use std::ffi::{CString, c_char, c_int};
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::linux;
+use std::os::unix::ffi::OsStrExt;
+use std::ptr;
+
+/// Room for C's `posix_spawn_file_actions_t` and `posix_spawnattr_t`. The larger takes 336 bytes on 64-bit Linux, in glibc and
+/// in musl.
+type Opaque = [u64; 64];
+
+/// `sigset_t`, a bit for each signal, from 1 on.
+type Signals = [u64; 16];
+
+/// A `siginfo_t`. It starts with the signal's number, which is 0 if there is nothing to tell.
+type About = [u64; 16];
+
+const SIGKILL: c_int = 9;
+const SIGPIPE: c_int = 13;
+const SIGCHLD: c_int = 17;
+
+/// What a signal does if nobody has said otherwise.
+const SIG_DFL: usize = 0;
+
+/// For `waitid`: one child by its number, and only to look whether it has ended.
+const P_PID: c_int = 1;
+const LOOK: c_int = 0x1 | 0x4 | 0x0100_0000;
+
+/// `POSIX_SPAWN_SETSIGDEF` and `POSIX_SPAWN_SETSIGMASK`.
+const SET_SIGNALS: i16 = 0x4 | 0x8;
+/// `POSIX_SPAWN_SETSID`: it has no terminal then, not even by the name `/dev/tty`, and it leads a group with all that it starts.
+const OWN_SESSION: i16 = 0x80;
+
+const F_SETFL: c_int = 4;
+const O_NONBLOCK: c_int = 0x800;
+const O_CLOEXEC: u32 = 0x80000;
+
+/// For `close_range`: closed in a program that this one starts, and still open here.
+const CLOSE_RANGE_CLOEXEC: u32 = 4;
+
+unsafe extern "C" {
+    fn posix_spawnp(
+        id: &mut c_int,
+        program: *const c_char,
+        actions: &Opaque,
+        attributes: &Opaque,
+        words: *const *const c_char,
+        environment: *const *const c_char,
+    ) -> c_int;
+    fn posix_spawn_file_actions_init(actions: &mut Opaque) -> c_int;
+    fn posix_spawn_file_actions_adddup2(actions: &mut Opaque, from: c_int, to: c_int) -> c_int;
+    fn posix_spawn_file_actions_destroy(actions: &mut Opaque) -> c_int;
+    fn posix_spawnattr_init(attributes: &mut Opaque) -> c_int;
+    fn posix_spawnattr_setsigdefault(attributes: &mut Opaque, signals: &Signals) -> c_int;
+    fn posix_spawnattr_setsigmask(attributes: &mut Opaque, signals: &Signals) -> c_int;
+    fn posix_spawnattr_setflags(attributes: &mut Opaque, flags: i16) -> c_int;
+    fn posix_spawnattr_destroy(attributes: &mut Opaque) -> c_int;
+    fn kill(id: c_int, signal: c_int) -> c_int;
+    fn waitpid(id: c_int, status: &mut c_int, options: c_int) -> c_int;
+    fn waitid(which: c_int, id: c_int, about: &mut About, options: c_int) -> c_int;
+    fn signal(signal: c_int, action: usize) -> usize;
+    fn fcntl(file: c_int, command: c_int, flags: c_int) -> c_int;
+}
+
+/// It is ended when this goes, with all that it has started.
+pub struct Child {
+    /// `None` once it was waited for. The number may belong to another program from then on.
+    id: Option<c_int>,
+    has_failed: bool,
+    errors: File,
+}
+
+impl Child {
+    /// Starts a program from `PATH`. The words are its arguments as they are, and no shell reads them. It gets `input` as its
+    /// standard input, no other open file, and no way to the terminal. The file is what it writes to standard output.
+    pub fn start(program: &str, words: &[&[u8]], input: &File) -> io::Result<(Child, File)> {
+        let program = CString::new(program)?;
+        let mut arguments = vec![program.clone()];
+        for word in words {
+            arguments.push(CString::new(*word)?);
+        }
+        let mut environment = Vec::new();
+        for (name, value) in env::vars_os() {
+            environment.push(CString::new([name.as_bytes(), b"=", value.as_bytes()].concat())?);
+        }
+
+        let (output, its_output) = pipe()?;
+        let (errors, its_errors) = pipe()?;
+        // Only this end: the other program waits when the pipe is full, so that its last words are not lost.
+        if unsafe { fcntl(errors.as_raw_fd(), F_SETFL, O_NONBLOCK) } < 0 {
+            return Err(io::Error::new(io::ErrorKind::Other, "a pipe cannot be read without waiting"));
+        }
+        // Whoever started this program may have left files open, even a terminal.
+        let answer = linux::close_range_cloexec(3, u32::MAX, CLOSE_RANGE_CLOEXEC);
+        if answer < 0 {
+            return Err(io::Error::from_raw_os_error(-answer as i32));
+        }
+
+        let files = [(input, 0), (&its_output, 1), (&its_errors, 2)];
+        let id = unsafe {
+            // Where it is ignored, a child that ends is gone at once, and its number with it.
+            signal(SIGCHLD, SIG_DFL);
+            let mut actions = [0; 64];
+            checked(posix_spawn_file_actions_init(&mut actions))?;
+            let mut attributes = [0; 64];
+            let id = checked(posix_spawnattr_init(&mut attributes)).and_then(|()| {
+                let id = spawned(&program, &arguments, &environment, files, &mut actions, &mut attributes);
+                posix_spawnattr_destroy(&mut attributes);
+                id
+            });
+            posix_spawn_file_actions_destroy(&mut actions);
+            id?
+        };
+        Ok((Child { id: Some(id), has_failed: false, errors }, output))
+    }
+
+    /// What it has written to standard error since the last call, as much as a pipe holds.
+    pub fn log(&mut self) -> String {
+        let mut bytes = vec![0; 1 << 16];
+        let count = self.errors.read(&mut bytes).unwrap_or(0);
+        String::from_utf8_lossy(&bytes[..count]).into_owned()
+    }
+
+    /// Whether it has ended. If so, nothing is left of it after this.
+    pub fn has_ended(&mut self) -> bool {
+        let Some(id) = self.id else {
+            return true;
+        };
+        let mut about = [0; 16];
+        if unsafe { waitid(P_PID, id, &mut about, LOOK) } != 0 {
+            // It is no child of this program any more.
+            self.id = None;
+        } else if about[0] != 0 {
+            self.end();
+        }
+        self.id.is_none()
+    }
+
+    /// Whether it ended by itself and said that something went wrong, or a signal ended it before `drop` did.
+    pub fn has_failed(&self) -> bool {
+        self.has_failed
+    }
+
+    /// One that has ended keeps its number, and that of its group, until it is waited for. So the signal can't reach others.
+    fn end(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let mut status = 0;
+        unsafe {
+            kill(-id, SIGKILL);
+            waitpid(id, &mut status, 0);
+        }
+        self.has_failed = status != 0;
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        if !self.has_ended() {
+            self.end();
+        }
+    }
+}
+
+/// Starts it with these files as those of these numbers. The caller has set up `actions` and `attributes`, and takes them down.
+unsafe fn spawned(
+    program: &CString,
+    words: &[CString],
+    environment: &[CString],
+    files: [(&File, c_int); 3],
+    actions: &mut Opaque,
+    attributes: &mut Opaque,
+) -> io::Result<c_int> {
+    // This program ignores SIGPIPE, and blocks the signals that it waits for. Another one would inherit both.
+    let mut broken_pipe = [0; 16];
+    broken_pipe[0] = 1 << (SIGPIPE - 1);
+    let mut id = 0;
+    unsafe {
+        for (file, number) in files {
+            checked(posix_spawn_file_actions_adddup2(actions, file.as_raw_fd(), number))?;
+        }
+        checked(posix_spawnattr_setsigdefault(attributes, &broken_pipe))?;
+        checked(posix_spawnattr_setsigmask(attributes, &[0; 16]))?;
+        checked(posix_spawnattr_setflags(attributes, SET_SIGNALS | OWN_SESSION))?;
+        let (words, environment) = (pointers(words), pointers(environment));
+        checked(posix_spawnp(&mut id, program.as_ptr(), actions, attributes, words.as_ptr(), environment.as_ptr()))?;
+    }
+    Ok(id)
+}
+
+/// These functions of C give the number of an error, and 0 for none.
+fn checked(answer: c_int) -> io::Result<()> {
+    if answer == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(answer)) }
+}
+
+/// The end to read from and the end to write to.
+fn pipe() -> io::Result<(File, File)> {
+    let mut ends = [0; 8];
+    let answer = linux::pipe2(&mut ends, O_CLOEXEC);
+    if answer < 0 {
+        return Err(io::Error::from_raw_os_error(-answer as i32));
+    }
+    let end = |i: usize| i32::from_le_bytes([ends[i], ends[i + 1], ends[i + 2], ends[i + 3]]);
+    Ok(unsafe { (File::from_raw_fd(end(0)), File::from_raw_fd(end(4))) })
+}
+
+/// The list as C reads it: a null after the last.
+fn pointers(words: &[CString]) -> Vec<*const c_char> {
+    words.iter().map(|word| word.as_ptr()).chain([ptr::null()]).collect()
+}

@@ -17,6 +17,7 @@ OWN = [
     ("turnabout, and raisedot, which draws in it (https://github.com/BackendCat/raisedot)", "LICENSE"),
     ("Raw mode, after ratterm (https://github.com/KakiGit/ratterm)", "third_party/ratterm/LICENSE"),
     ("The readers of PNG, JPEG, GLB, OBJ and STL, from ratshade (https://github.com/ay27/ratshade)", "third_party/ratshade/LICENSE"),
+    ("musl, a library for C (https://musl.libc.org)", "third_party/musl/COPYRIGHT"),
     ("The standard library of Rattle (https://github.com/anthropics/rattle)", "third_party/rattle/LICENSE"),
 ]
 IS_NOTICE = re.compile(r"(LICENSE|LICENCE|NOTICE|COPYING|COPYRIGHT|AUTHORS|CREDITS)([-._][\w.-]*)?", re.IGNORECASE)

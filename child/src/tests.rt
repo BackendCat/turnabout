@@ -1,0 +1,113 @@
+use crate::Child;
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn start(program: &str, words: &[&[u8]]) -> (Child, File) {
+    Child::start(program, words, &File::open("/dev/null").unwrap()).unwrap()
+}
+
+fn output(program: &str, words: &[&[u8]]) -> Vec<u8> {
+    let (_child, mut pipe) = start(program, words);
+    let mut bytes = Vec::new();
+    pipe.read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+fn wait_until(mut is_so: impl FnMut() -> bool) {
+    let begin = Instant::now();
+    while !is_so() {
+        assert!(begin.elapsed() < Duration::from_secs(10), "waited in vain");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Whether there is such a program, also one that has ended and was not waited for.
+fn is_there(id: &str) -> bool {
+    std::path::Path::new(&format!("/proc/{id}")).exists()
+}
+
+#[test]
+fn words_arrive_as_they_are() {
+    assert_eq!(output("printf", &[b"[%s]", b"-a b", b"$HOME 'x'", b"", b"\xff"]), b"[-a b][$HOME 'x'][][\xff]");
+}
+
+#[test]
+fn it_gets_the_input_and_no_terminal() {
+    let input = File::open("/proc/self/comm").unwrap();
+    let words: [&[u8]; 2] = [b"-c", b"cat; (: > /dev/tty) 2> /dev/null || printf none"];
+    let (_child, mut pipe) = Child::start("sh", &words, &input).unwrap();
+    let mut text = String::new();
+    pipe.read_to_string(&mut text).unwrap();
+    assert!(text.len() > "\nnone".len() && text.ends_with("\nnone"), "{text:?}");
+}
+
+/// Every file of this program is one that it does not get.
+#[test]
+fn it_gets_no_other_file() {
+    let inherited = File::open("/dev/zero").unwrap();
+    // Without the flag that closes it.
+    std::os::linux::fcntl_setfd(inherited.as_raw_fd() as u32, 2, 0);
+    let listed = output("sh", &[b"-c", b"for i in /proc/$$/fd/*; do readlink $i; done"]);
+    let listed = String::from_utf8(listed).unwrap();
+    assert!(listed.contains("/dev/null") && !listed.contains("/dev/zero"), "{listed}");
+}
+
+/// A program that ignores it would go on after nobody reads any more.
+#[test]
+fn a_broken_pipe_ends_it() {
+    assert_eq!(output("sh", &[b"-c", b"sh -c 'kill -PIPE $$; echo lives' || printf ended"]), b"ended");
+}
+
+#[test]
+fn what_is_not_there_is_an_error() {
+    let input = File::open("/dev/null").unwrap();
+    let error = Child::start("turnabout-has-no-such-program", &[], &input).map(|_| ()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+/// Far more than a pipe holds comes before them.
+#[test]
+fn its_last_words_are_not_lost() {
+    let (mut child, _pipe) = start("sh", &[b"-c", b"head -c 1000000 /dev/zero >&2; echo last >&2"]);
+    let mut last = String::new();
+    wait_until(|| {
+        let text = child.log();
+        if !text.is_empty() {
+            last = text;
+        }
+        last.ends_with("last\n")
+    });
+}
+
+#[test]
+fn it_tells_how_it_ended() {
+    for (word, has_failed) in [(&b"exit 0"[..], false), (&b"exit 9"[..], true), (&b"kill $$"[..], true)] {
+        let (mut child, _pipe) = start("sh", &[b"-c", word]);
+        wait_until(|| child.has_ended());
+        assert_eq!(child.has_failed(), has_failed);
+        assert!(child.has_ended());
+    }
+}
+
+/// The first leaves the second behind, and the second holds no pipe.
+#[test]
+fn nothing_that_it_started_is_left() {
+    for (command, ends_first) in [(&b"sleep 60 > /dev/null 2>&1 & echo $!; wait"[..], false),
+        (&b"sleep 60 > /dev/null 2>&1 & echo $!"[..], true)]
+    {
+        let (mut child, mut pipe) = start("sh", &[b"-c", command]);
+        let mut bytes = [0; 32];
+        let count = pipe.read(&mut bytes).unwrap();
+        let second = String::from_utf8_lossy(&bytes[..count]).trim().to_string();
+        assert!(is_there(&second));
+        if ends_first {
+            wait_until(|| child.has_ended());
+        }
+        drop(child);
+        // Whoever takes in children without a parent does it in a moment.
+        wait_until(|| !is_there(&second));
+    }
+}

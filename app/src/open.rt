@@ -3,7 +3,7 @@
 use img_dec::{DecodeError, decode_image};
 use mesh_io::{Mesh, ParseError, Vec3, parse_glb, parse_obj, parse_stl};
 use photo::Turn;
-use raisedot::{Picture, Rgb};
+use raisedot::{Picture, PixelFormat, RawPixels, Rgb};
 use room::Room;
 use solid::{Corner, Face, Model, Paint, Point, creased};
 use std::fs::File;
@@ -13,7 +13,13 @@ use std::path::Path;
 pub enum Opened {
     Photo(Picture),
     Model(Model),
+    /// None of the known formats. It may be a film.
+    Unknown(File),
 }
+
+/// How photos start.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG: &[u8] = b"\xff\xd8";
 
 /// What shows through the clear parts of a photo.
 const BEHIND: Rgb = Rgb { red: 24, green: 26, blue: 32 };
@@ -32,10 +38,24 @@ const COPIES_BYTES: usize = 1;
 /// A face in a `Model`, with its edges and all lists on the way there.
 const FACE_BYTES: usize = 600;
 
+/// How many bytes say whether a file is a photo.
+const START: usize = 8;
+
 /// The error is what is wrong with the file, without its name.
 pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
-    let bytes = read(path, room)?;
     let extension = path.extension().map_or(String::new(), |end| end.to_string_lossy().to_ascii_lowercase());
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    let is_model = matches!(extension.as_str(), "obj" | "stl" | "glb");
+    if !is_model {
+        read(&mut file, &mut bytes, START, room)?;
+        // Before the rest is read: a film may have more bytes than there is room for.
+        if !bytes.starts_with(PNG) && !bytes.starts_with(JPEG) {
+            return Ok(Opened::Unknown(file));
+        }
+    }
+    read(&mut file, &mut bytes, usize::MAX, room)?;
+
     let parsed = match extension.as_str() {
         "obj" => parse_obj(&bytes, room),
         "stl" => parse_stl(&bytes, room),
@@ -64,35 +84,36 @@ fn broken(format: &str) -> String {
     format!("broken {format} file")
 }
 
-/// The file may be a pipe or a device without an end, so its size is counted as it comes.
-fn read(path: &Path, room: &Room) -> Result<Vec<u8>, String> {
-    let mut file = File::open(path).map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
+/// Adds to `bytes` until there are `enough` or the file is over. It may be a pipe or a device without an end, so its size is
+/// counted as it comes.
+fn read(file: &mut File, bytes: &mut Vec<u8>, enough: usize, room: &Room) -> Result<(), String> {
     let mut piece = [0u8; 1 << 16];
-    loop {
+    while bytes.len() < enough {
         let count = file.read(&mut piece).map_err(|error| error.to_string())?;
         if count == 0 {
-            return Ok(bytes);
+            break;
         }
         // A list that grows takes up to twice its size.
         room.take(2 * count).map_err(|error| error.to_string())?;
         bytes.try_reserve(count).map_err(|error| error.to_string())?;
         bytes.extend_from_slice(&piece[..count]);
     }
+    Ok(())
 }
 
 fn photo(bytes: &[u8], room: &Room) -> Result<Picture, String> {
-    let format = if bytes.starts_with(b"\x89PNG") { "PNG" } else { "JPEG" };
+    let format = if bytes.starts_with(PNG) { "PNG" } else { "JPEG" };
     let image = decode_image(bytes, room).map_err(|error| match error {
         DecodeError::TooLarge(error) => error.to_string(),
-        DecodeError::InvalidFormat => String::from("not a picture or model that I know"),
         DecodeError::UnsupportedFormat => unsupported(format),
-        DecodeError::CorruptData | DecodeError::TooMuchData => broken(format),
+        DecodeError::InvalidFormat | DecodeError::CorruptData | DecodeError::TooMuchData => broken(format),
     })?;
     let pixels = image.width * image.height;
     let room_for = |bytes: usize| room.take_all(pixels, bytes).map_err(|error| error.to_string());
     room_for(PICTURE_BYTES)?;
-    let stored = picture(image.width, image.height, &image.pixels).ok_or_else(|| {
+    let whole = sides(image.width, image.height)
+        .and_then(|(width, height)| Picture::from_rgba(width, height, &image.pixels, BEHIND));
+    let stored = whole.ok_or_else(|| {
         format!("too large: {} x {} pixels, and the limit is {} on each side", image.width, image.height, u16::MAX)
     })?;
     drop(image);
@@ -112,9 +133,9 @@ fn photo(bytes: &[u8], room: &Room) -> Result<Picture, String> {
     Ok(photo)
 }
 
-/// `None` if a side is longer than a `Picture` can have.
-fn picture(width: usize, height: usize, pixels: &[u8]) -> Option<Picture> {
-    Picture::from_rgba(u16::try_from(width).ok()?, u16::try_from(height).ok()?, pixels, BEHIND)
+/// `None` if one is longer than a `Picture` can have.
+fn sides(width: usize, height: usize) -> Option<(u16, u16)> {
+    Some((u16::try_from(width).ok()?, u16::try_from(height).ok()?))
 }
 
 fn model(mesh: &Mesh, is_z_up: bool) -> Model {
@@ -144,9 +165,10 @@ fn paints(mesh: &Mesh) -> Vec<Paint> {
         .map(|material| {
             let factor = material.base_color_factor;
             let image = material.base_color_tex.and_then(|i| mesh.textures.get(i)).and_then(|texture| {
-                let image = picture(texture.width, texture.height, &texture.pixels)?;
-                let is_small = image.width() <= FINEST as i32 && image.height() <= FINEST as i32;
-                Some(if is_small { image } else { image.fitted(FINEST, FINEST) })
+                let (width, height) = sides(texture.width, texture.height)?;
+                let image = RawPixels::new(&texture.pixels, width, height, PixelFormat::Rgba { behind: BEHIND })?;
+                // A small one keeps its size.
+                Some(image.fitted(width.min(FINEST), height.min(FINEST)))
             });
             let stored = |light: f32| (light.clamp(0.0, 1.0).sqrt() * 255.0) as u8;
             let colour =

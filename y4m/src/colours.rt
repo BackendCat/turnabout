@@ -3,9 +3,6 @@
 use crate::{Format, Frames};
 use raisedot::{Picture, Rgb};
 
-/// From this height on films use the colours of BT.709, and below it those of BT.601. The format has no word for it.
-const HIGH_DEFINITION: u16 = 720;
-
 /// What each part counts for, in 256ths. Green loses the last two.
 #[derive(Clone, Copy)]
 struct Weights {
@@ -21,7 +18,7 @@ impl Weights {
         let weights = |brightness: i32, red: i32, blue: i32, green_red: i32, green_blue: i32| {
             Weights { brightness, red, blue, green_red, green_blue }
         };
-        match (format.height >= HIGH_DEFINITION, format.is_full_range) {
+        match (format.is_bt709, format.is_full_range) {
             (true, true) => weights(256, 403, 475, 120, 48),
             (true, false) => weights(298, 459, 541, 136, 55),
             (false, true) => weights(256, 359, 454, 183, 88),

@@ -1,0 +1,54 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: BackendCat/rattle-prebuilt@9bde8fad45121c3e5e35e1cc96818e9d8195668a # v1
+        with:
+          url: https://github.com/BackendCat/rattle-prebuilt/releases/download/rattle-3237c1496/rattle-3237c1496-linux-x86_64.tar.zst
+          sha256: b731d6d0c3fdf9127c165cf757b36b632e22212b0be28afb4628922cb0bb698f
+
+      - name: raisedot 0.3.0
+        run: |
+          git clone --quiet --depth 1 --branch v0.3.0 https://github.com/BackendCat/raisedot .cache/raisedot
+          test "$(git -C .cache/raisedot rev-parse HEAD)" = 2634e04b4361bc4b02b76ee6e614d956dd8c608d
+
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+
+      - name: Tests of the parts
+        run: bazel test --jobs=4 --local_resources=memory=12288 //child:all //keys:all //photo:all //shell:all //y4m:all
+
+      - name: Program
+        run: bazel build --jobs=4 --local_resources=memory=12288 //room //app:turnabout
+
+      - name: Pictures and films in a terminal
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -qq ffmpeg > /dev/null
+          python3 -m venv "$RUNNER_TEMP/python" && "$RUNNER_TEMP/python/bin/pip" install --quiet pillow==12.0.0
+          "$RUNNER_TEMP/python/bin/python" tools/check_redraw.py bazel-bin/app/turnabout samples/donut.glb
+          "$RUNNER_TEMP/python/bin/python" tools/check_film.py bazel-bin/app/turnabout
+
+      - name: Hash of the program
+        run: sha256sum bazel-bin/app/turnabout
+
+      - name: Disk and memory
+        if: always()
+        run: df -h / && free -h

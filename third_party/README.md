@@ -38,6 +38,11 @@ b0ed40c57d92fc9045e98cf9ccf8e90665c4a2ae83bc685cb7a15bfa757e201b  ratshade/mesh_
 5d72a62b9c4e55c586debfce8c19f3e791a9d80ab5d7e0fdc8202e6b83954a8d  ratshade/mesh_io/src/types.rt  (changed)
 ```
 
+## musl
+
+Not copied, but linked into the program: [musl](https://musl.libc.org) 1.2.5, which `MODULE.bazel` fetches by its check sum. MIT, see
+[`COPYRIGHT`](musl/COPYRIGHT). Rattle's own library cannot start `ffmpeg`, so `child` asks C's.
+
 ## Ideas
 
 Turning off a terminal's line editing follows [ratterm](https://github.com/KakiGit/ratterm), MIT.

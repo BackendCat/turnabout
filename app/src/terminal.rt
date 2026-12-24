@@ -4,7 +4,7 @@
 //! terminal's settings, and the same call with another number writes them.
 
 use pixels::Projector;
-use plain::plain;
+use raisedot::{Screen, one_column};
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
 use std::os::linux;
@@ -25,10 +25,9 @@ const TCOFLUSH: u32 = 1;
 /// To read and write, without waiting for the terminal, not for child programs, and without becoming its owner.
 const OPENING: u32 = 0x2 | 0x800 | 0x80000 | 0x100;
 
-/// Another screen, no cursor, and mouse buttons and drags as `CSI <`.
-const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h";
-/// The first two end a frame that was cut off.
-const LEAVE: &str = "\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l";
+/// Mouse buttons and drags as `CSI <`.
+const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 
 /// How long the last text may take. A terminal that has stopped reading gets no more time than this.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -42,10 +41,12 @@ const WAIT_TENTHS: usize = 17 + 5;
 const LEAST_BYTES: usize = 17 + 6;
 
 /// Return as a line feed, and Ctrl+S and Ctrl+Q as stop and go.
-const ICRNL_IXON: u32 = 0x100 | 0x400;
+const ICRNL_IXON: u32 = ICRNL | 0x400;
+const ICRNL: u32 = 0x100;
 /// Echo, whole lines, and signals from keys such as Ctrl+C.
-const ECHO_ICANON_ISIG: u32 = 0x8 | ICANON | 0x1;
+const ECHO_ICANON_ISIG: u32 = 0x8 | ICANON | ISIG;
 const ICANON: u32 = 0x2;
+const ISIG: u32 = 0x1;
 /// Keys such as Ctrl+V, which only shells and editors use.
 const IEXTEN: u32 = 0x8000;
 
@@ -98,27 +99,47 @@ pub struct Session {
     /// them back at its end, which is in the middle of this program.
     is_shared: bool,
     signals: Signals,
+    /// Whether it shows the screen of this program, and not that of the shell.
+    has_screen: bool,
     unsent: Vec<u8>,
     /// How much of `unsent` has gone out.
     sent: usize,
 }
 
+/// The signals that end the program or change the window. From the first call on they wait until they are asked for, so none of
+/// them can end the program while another one that it has started runs on.
+pub fn signals() -> io::Result<Signals> {
+    Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Quit, Signal::Terminate, Signal::WindowChange])
+}
+
+/// The signal that asks the program to end, if one has come.
+pub fn asked_to_leave(signals: &Signals) -> io::Result<Option<Signal>> {
+    if answers([(signals.as_raw_fd() as u32, READABLE)], 0).is_none() {
+        return Ok(None);
+    }
+    Ok(Some(signals.wait()?).filter(|signal| *signal != Signal::WindowChange))
+}
+
 impl Session {
+    /// Takes the keys. The screen stays as it is until `take_screen`.
     pub fn start() -> io::Result<Session> {
         let terminal = opened(b"/proc/self/fd/1\0")?;
         let mut before = [0; 36];
         checked(linux::ioctl_tcgets(terminal, TCGETS, &mut before))?;
         let is_shared = !io::stdin().is_terminal();
-        if is_shared && !has_flags(&before, LOCAL_FLAGS, ICANON) {
-            // The other program was first. These are not the settings that a shell needs.
+        // What `ffmpeg` turns off, and nothing else does all of it. It was first then, and a shell needs the settings from before.
+        let is_changed = !has_flags(&before, LOCAL_FLAGS, ICANON)
+            && !has_flags(&before, LOCAL_FLAGS, IEXTEN)
+            && !has_flags(&before, INPUT_FLAGS, ICRNL)
+            && has_flags(&before, LOCAL_FLAGS, ISIG);
+        if is_shared && is_changed {
             set_flags(&mut before, INPUT_FLAGS, ICRNL_IXON);
             set_flags(&mut before, LOCAL_FLAGS, ECHO_ICANON_ISIG | IEXTEN);
         }
-        let signals =
-            Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Quit, Signal::Terminate, Signal::WindowChange])?;
+        let signals = signals()?;
         // A panic runs no destructor.
         panic::set_hook(Box::new(move |info| {
-            restore(terminal, before);
+            restore(terminal, before, true);
             complain(&info.to_string());
         }));
 
@@ -129,9 +150,14 @@ impl Session {
         raw[WAIT_TENTHS] = 0;
         raw[LEAST_BYTES] = 0;
         checked(linux::ioctl_tcgets(terminal, TCSETS, &mut raw))?;
-        let mut session = Session { terminal, before, raw, is_shared, signals, unsent: Vec::new(), sent: 0 };
-        session.send(ENTER);
-        Ok(session)
+        Ok(Session { terminal, before, raw, is_shared, signals, has_screen: false, unsent: Vec::new(), sent: 0 })
+    }
+
+    /// Changes to a screen of its own, and asks for the mouse.
+    pub fn take_screen(&mut self) {
+        self.has_screen = true;
+        self.send(Screen::ENTER);
+        self.send(MOUSE_ON);
     }
 
     /// Adds text to what goes out during the next waits.
@@ -190,20 +216,24 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        restore(self.terminal, self.before);
+        restore(self.terminal, self.before, self.has_screen);
     }
 }
 
 /// The settings come first, since they need nothing from a terminal that may have stopped reading. What it has not read of the
 /// last frame is thrown away to make room, so a sequence or an image may have been cut in two and has to end first.
-fn restore(terminal: u32, before: Settings) {
+fn restore(terminal: u32, before: Settings, has_screen: bool) {
     let mut before = before;
     let _ = linux::ioctl_tcgets(terminal, TCSETS, &mut before);
+    if !has_screen {
+        return;
+    }
     // The library names each call after one use, and this one takes any number.
     let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCOFLUSH);
     let mut text = String::from(pixels::BREAK_OFF);
     text.push_str(&Projector::new(0).remove());
-    text.push_str(LEAVE);
+    text.push_str(MOUSE_OFF);
+    text.push_str(Screen::LEAVE);
     deliver(terminal, text.as_bytes());
 }
 
@@ -250,16 +280,20 @@ pub fn answers<const COUNT: usize>(files: [(u32, u8); COUNT], milliseconds: u32)
     Some(answers)
 }
 
-/// Prints a message about an error. It goes nowhere if standard error is closed, and a terminal that has stopped reading is
-/// not waited for.
+/// Prints a message about an error.
 pub fn complain(message: &str) {
-    let line = format!("turnabout: {}\n", plain(message.as_bytes()));
+    report(&format!("turnabout: {}\n", one_column(message)));
+}
+
+/// Prints text as it is on standard error. It goes nowhere if that is closed, and a terminal that has stopped reading is not
+/// waited for.
+pub fn report(text: &str) {
     if io::stderr().is_terminal() {
         if let Ok(terminal) = opened(b"/proc/self/fd/2\0") {
-            return deliver(terminal, line.as_bytes());
+            return deliver(terminal, text.as_bytes());
         }
     }
-    let _ = io::stderr().write_all(line.as_bytes());
+    let _ = io::stderr().write_all(text.as_bytes());
 }
 
 fn clear_flags(settings: &mut Settings, at: usize, flags: u32) {
@@ -276,6 +310,21 @@ fn set_flags(settings: &mut Settings, at: usize, flags: u32) {
 
 fn has_flags(settings: &Settings, at: usize, flags: u32) -> bool {
     flags.to_le_bytes().into_iter().enumerate().all(|(i, byte)| settings[at + i] & byte == byte)
+}
+
+/// Puts an empty file where standard input, output or error is closed. Else a file that is opened later would take that number,
+/// and get what is meant for the other. An error if there is no standard output.
+pub fn fill_streams() -> io::Result<()> {
+    let mut has_output = true;
+    loop {
+        let file = checked(linux::open(b"/dev/null\0", 0x2, 0))? as u32;
+        if file > 2 {
+            unsafe { linux::close(file) };
+            break;
+        }
+        has_output &= file != STDOUT;
+    }
+    if has_output { Ok(()) } else { Err(io::Error::new(io::ErrorKind::Other, "standard output is closed")) }
 }
 
 pub fn write(text: &str) -> io::Result<()> {

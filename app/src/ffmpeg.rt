@@ -1,0 +1,97 @@
+//! `ffmpeg`, which reads the files that this program can't.
+
+use child::Child;
+use shell::quoted;
+use std::env;
+use std::fs::File;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+/// The longest side of a frame. No view uses more, and a pipe carries fifty times less than for a film in 4K.
+pub const LONGEST_SIDE: u16 = 800;
+
+/// The formats that hold their own data. Playlists, lists of parts, numbered images and SVG are not among them: such a file
+/// makes ffmpeg open others, and it may come from a stranger. Those that end with `pipe` are single images.
+const FORMATS: &str = "mov,matroska,avi,mpegts,mpeg,flv,ogg,asf,mxf,gxf,nut,rm,dv,wtv,swf,ivf,obu,h264,hevc,vvc,m4v,\
+    mpegvideo,mjpeg,vc1,yuv4mpegpipe,gif,apng,webp_anim,jpegxl_anim,webp_pipe,jpegxl_pipe,jpeg_pipe,j2k_pipe,jpegxs_pipe,\
+    bmp_pipe,tiff_pipe,gif_pipe,ppm_pipe,pgm_pipe,pbm_pipe,pam_pipe,psd_pipe,exr_pipe,hdr_pipe,dds_pipe,qoi_pipe,ico";
+
+/// Starts it at this second of the film. The film comes through the pipe, and it ends with the `Child`.
+pub fn start(film: &File, second: f64) -> io::Result<(Child, File)> {
+    let mut line = String::from("-nostdin -hide_banner -nostats -v level+info");
+    // Some files can only be read from their beginning.
+    if second > 0.0 {
+        line.push_str(&format!(" -ss {second:.3}"));
+    }
+    // The opened file and not its name, in which `%02d` would stand for numbers. By this path ffmpeg can move in it.
+    line.push_str(&format!(" -format_whitelist {FORMATS} -protocol_whitelist file -i file:/proc/self/fd/0"));
+    // The colours of small films and of large ones differ. After scaling nobody could tell which these were.
+    let smaller = format!(
+        "scale='min({LONGEST_SIDE},iw)':'min({LONGEST_SIDE},ih)':force_original_aspect_ratio=decrease:out_color_matrix=bt709"
+    );
+    line.push_str(&format!(" -vf {smaller} -pix_fmt yuv420p -f yuv4mpegpipe -"));
+    let words: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+    Child::start("ffmpeg", &words, film)
+}
+
+/// What it has said of a file in its log.
+#[derive(Default)]
+pub struct Report {
+    /// How long the film is.
+    pub seconds: Option<f64>,
+    /// What went wrong first.
+    pub error: Option<String>,
+    /// A line whose end has not come yet.
+    line: String,
+}
+
+impl Report {
+    /// Reads a further piece of the log.
+    pub fn add(&mut self, piece: &str) {
+        self.line.push_str(piece);
+        while let Some(end) = self.line.find('\n') {
+            let line: String = self.line.drain(..=end).collect();
+            self.read(line.trim_end());
+        }
+        // No line of use is so long.
+        if self.line.len() > 1 << 16 {
+            self.line.clear();
+        }
+    }
+
+    /// The film's title is in the log too, and can hold anything. So only the start of a line counts.
+    fn read(&mut self, line: &str) {
+        if self.seconds.is_none() && let Some(rest) = line.strip_prefix("[info]   Duration: ") {
+            self.seconds = rest.split(',').next().and_then(seconds);
+        }
+        // The part that speaks may stand in front, as in `[in#0 @ 0x55d0] [error] `.
+        let line = match line.split_once("] ") {
+            Some((part, rest)) if part.contains(" @ ") => rest,
+            _ => line,
+        };
+        if self.error.is_none() && let Some(error) = line.strip_prefix("[error] ").or(line.strip_prefix("[fatal] ")) {
+            self.error = Some(String::from(match error {
+                error if error.starts_with("Format not on whitelist") => {
+                    "this kind of file can make it open others, so it may not read it"
+                }
+                error => error,
+            }));
+        }
+    }
+}
+
+/// From a time such as `01:23:45.67`.
+fn seconds(time: &str) -> Option<f64> {
+    time.split(':').try_fold(0.0, |sum, part| Some(60.0 * sum + part.parse::<f64>().ok()?))
+}
+
+/// The line for a shell that shows this file, by the name that this program was started with.
+pub fn command(path: &Path) -> String {
+    let program = env::args_os().next().map_or(String::from("turnabout"), |name| quoted(name.as_bytes()));
+    let input = quoted(path.as_os_str().as_bytes());
+    format!(
+        "ffmpeg -nostdin -v fatal -format_whitelist {FORMATS} -protocol_whitelist file -i /dev/stdin -pix_fmt yuv420p \
+         -f yuv4mpegpipe - < {input} | {program} -"
+    )
+}

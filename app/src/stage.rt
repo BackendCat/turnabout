@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 
 /// Something that can be looked at from more than one side.
 pub trait Scene {
+    /// Whether there is something to see. Until then time passes, and nothing else is asked for. The error ends the program.
+    fn is_ready(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+
     /// The file's name, and what there is to say of it.
     fn title(&self) -> (&str, String);
 
@@ -129,8 +134,7 @@ impl<'a, S: Scene> Stage<'a, S> {
         // Before the terminal is touched: a window can be too large from the start.
         self.make_room(size).map_err(|error| error.to_string())?;
         let mut session = Session::start().map_err(|error| error.to_string())?;
-        session.send(pixels::QUESTION);
-
+        let mut is_shown = false;
         let mut unread = Unread { bytes: Vec::new(), since: Instant::now() };
         let mut last = Instant::now();
         let mut next_frame = last;
@@ -139,13 +143,19 @@ impl<'a, S: Scene> Stage<'a, S> {
             let is_changed = self.scene.advance((now - last).as_secs_f32());
             last = now;
             self.is_stale = self.is_stale || is_changed;
+            // The shell's screen stays while there is nothing to see, so an error comes without a flash.
+            if !is_shown && self.scene.is_ready()? {
+                session.take_screen();
+                session.send(pixels::QUESTION);
+                is_shown = true;
+            }
             let new_size = self.size();
             if new_size != size {
                 size = new_size;
                 self.make_room(size).map_err(|error| error.to_string())?;
                 self.is_stale = true;
             }
-            if self.is_stale && session.is_idle() && now >= next_frame {
+            if self.is_stale && is_shown && session.is_idle() && now >= next_frame {
                 session.send(&self.drawn(size));
                 self.is_stale = false;
                 next_frame = now + FRAME;

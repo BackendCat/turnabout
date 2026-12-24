@@ -1,0 +1,58 @@
+//! A word as a shell reads it, for a command that somebody pastes.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[cfg(test)]
+mod tests;
+
+/// The word as it is if a shell takes it so, in quotes if not. A word with something that a terminal would not show, or would
+/// obey, has the numbers of its bytes instead, in the quotes `$'..'` of bash, zsh and ksh.
+pub fn quoted(word: &[u8]) -> String {
+    // What is no character becomes a mark, which is not shown either.
+    let text = String::from_utf8_lossy(word);
+    let mut is_bare = !word.is_empty();
+    let mut is_shown = true;
+    for symbol in text.chars() {
+        is_bare = is_bare && is_bare_symbol(symbol);
+        is_shown = is_shown && (is_bare_symbol(symbol) || symbol == ' ' || symbol.is_ascii_graphic());
+    }
+
+    if is_bare {
+        text.into_owned()
+    } else if is_shown {
+        in_quotes(&text)
+    } else {
+        in_numbers(word)
+    }
+}
+
+fn is_bare_symbol(symbol: char) -> bool {
+    symbol.is_alphanumeric() || symbol == '.' || symbol == '/' || symbol == '_' || symbol == '-'
+}
+
+fn in_quotes(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for symbol in text.chars() {
+        // Nothing can stand for the quote inside of quotes.
+        if symbol == '\'' { quoted.push_str("'\\''") } else { quoted.push(symbol) }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn in_numbers(word: &[u8]) -> String {
+    let mut quoted = String::from("$'");
+    for &byte in word {
+        if byte < 0x80 && is_bare_symbol(byte as char) {
+            quoted.push(byte as char);
+        } else {
+            quoted.push('\\');
+            quoted.push((b'0' + byte / 64) as char);
+            quoted.push((b'0' + byte / 8 % 8) as char);
+            quoted.push((b'0' + byte % 8) as char);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
