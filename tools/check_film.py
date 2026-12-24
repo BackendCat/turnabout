@@ -283,8 +283,12 @@ def check_ends():
             run.terminal.is_ending = True
             check(helpers, "no ffmpeg runs")
             os.write(run.host, way) if isinstance(way, bytes) else os.kill(run.child, way)
+            # The terminal closes a moment before the process is gone.
             run.watch(0.3)
-            ended, status = os.waitpid(run.child, os.WNOHANG)
+            end, ended = time.time() + 2, 0
+            while not ended and time.time() < end:
+                ended, status = os.waitpid(run.child, os.WNOHANG)
+                time.sleep(0.01)
             if not ended:
                 run.stop()
                 check(False, f"{name} does not end it, with {before} before")
