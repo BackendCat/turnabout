@@ -1,0 +1,12 @@
+//! Photos the right way up: cameras store a picture as the sensor lay, and note in the file how to turn it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod exif;
+mod turn;
+
+#[cfg(test)]
+mod tests;
+
+pub use turn::Turn;

@@ -1,0 +1,1429 @@
+//! Pure Rattle glTF 2.0 loader for binary (`.glb`) assets.
+//!
+//! Supports static meshes, scene/node TRS & matrix hierarchies, indexed & non-indexed triangle primitives,
+//! `POSITION`/`NORMAL`/`TEXCOORD_0`/`TANGENT`, interleaved bufferViews, PNG/JPEG textures decoded in parallel,
+//! and `OPAQUE`/`MASK`/`BLEND` material metadata.
+
+use core::num::MaybeNan;
+use img_dec::{DecodeError, decode_image};
+use room::Room;
+use std::thread;
+
+use crate::json::{JsonDoc, JsonVal};
+use crate::types::{
+    AlphaMode, Material, Mesh, ParseError, Texture, Triangle, Vec2, Vec3, Vec4, WrapMode,
+    compute_smooth_normals, default_material, eq_bytes, f64_to_finite_f32, intern_object_name,
+    vec2_zero, vec3_default_up, vec3f64_normalize_or, vec3_to_f64, vec4_zero,
+};
+
+const GLB_MAGIC: u32 = 0x4654_6c67; // "glTF"
+const CHUNK_JSON: u32 = 0x4e4f_534a; // "JSON"
+const CHUNK_BIN: u32 = 0x004e_4942; // "BIN\0"
+const MAX_NODE_DEPTH: usize = 64;
+
+/// What a corner and a triangle take while the lists of one primitive go over into those of the model.
+const CORNER_BYTES: usize = 128;
+const TRIANGLE_BYTES: usize = 300;
+
+#[derive(Clone, Copy, Drop)]
+struct Mat4 {
+    /// Column-major 4x4 matrix matching glTF 2.0 (`m[col * 4 + row]`).
+    m: [f64; 16],
+}
+
+#[derive(Clone, Copy, Drop)]
+struct NodeTask {
+    node_idx: usize,
+    depth: usize,
+    world: Mat4,
+}
+
+#[derive(Drop)]
+enum BufferSlice<'a> {
+    Borrowed(&'a [u8]),
+}
+
+impl<'a> BufferSlice<'a> {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            BufferSlice::Borrowed(s) => s,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+struct BufferView {
+    buffer: usize,
+    offset: usize,
+    length: usize,
+    stride: Option<usize>,
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Accessor {
+    buffer_view: Option<usize>,
+    byte_offset: usize,
+    component_type: usize,
+    count: usize,
+    normalized: bool,
+    elem_count: usize,
+}
+
+fn mn64(x: f64) -> MaybeNan<f64> {
+    MaybeNan::<f64>::new(x)
+}
+
+fn f64_or_zero(m: MaybeNan<f64>) -> f64 {
+    if m.is_nan() {
+        0.0
+    } else {
+        let f = f64::from_bits(m.to_bits());
+        if f.is_finite() { f } else { 0.0 }
+    }
+}
+
+fn f64_add(a: f64, b: f64) -> f64 {
+    f64_or_zero(mn64(a) + mn64(b))
+}
+
+fn f64_sub(a: f64, b: f64) -> f64 {
+    f64_or_zero(mn64(a) - mn64(b))
+}
+
+fn f64_mul(a: f64, b: f64) -> f64 {
+    f64_or_zero(mn64(a) * mn64(b))
+}
+
+fn f64_div(a: f64, b: f64) -> f64 {
+    if !a.is_finite() || !b.is_finite() || b == 0.0 {
+        0.0
+    } else {
+        f64_or_zero(mn64(a) / mn64(b))
+    }
+}
+
+fn mat4_identity() -> Mat4 {
+    Mat4 {
+        m: [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ],
+    }
+}
+
+fn mat4_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [0.0_f64; 16];
+    let mut col: usize = 0;
+    while col < 4 {
+        let mut row: usize = 0;
+        while row < 4 {
+            let mut sum: f64 = 0.0;
+            let mut k: usize = 0;
+            while k < 4 {
+                sum = f64_add(sum, f64_mul(a.m[k * 4 + row], b.m[col * 4 + k]));
+                k += 1;
+            }
+            out[col * 4 + row] = sum;
+            row += 1;
+        }
+        col += 1;
+    }
+    Mat4 { m: out }
+}
+
+fn mat4_from_trs(t: [f64; 3], q: [f64; 4], s: [f64; 3]) -> Mat4 {
+    let qx = q[0];
+    let qy = q[1];
+    let qz = q[2];
+    let qw = q[3];
+    let xx = f64_mul(qx, qx);
+    let yy = f64_mul(qy, qy);
+    let zz = f64_mul(qz, qz);
+    let xy = f64_mul(qx, qy);
+    let xz = f64_mul(qx, qz);
+    let yz = f64_mul(qy, qz);
+    let wx = f64_mul(qw, qx);
+    let wy = f64_mul(qw, qy);
+    let wz = f64_mul(qw, qz);
+
+    let r00 = f64_sub(1.0, f64_mul(2.0, f64_add(yy, zz)));
+    let r10 = f64_mul(2.0, f64_add(xy, wz));
+    let r20 = f64_mul(2.0, f64_sub(xz, wy));
+
+    let r01 = f64_mul(2.0, f64_sub(xy, wz));
+    let r11 = f64_sub(1.0, f64_mul(2.0, f64_add(xx, zz)));
+    let r21 = f64_mul(2.0, f64_add(yz, wx));
+
+    let r02 = f64_mul(2.0, f64_add(xz, wy));
+    let r12 = f64_mul(2.0, f64_sub(yz, wx));
+    let r22 = f64_sub(1.0, f64_mul(2.0, f64_add(xx, yy)));
+
+    Mat4 {
+        m: [
+            f64_mul(r00, s[0]), f64_mul(r10, s[0]), f64_mul(r20, s[0]), 0.0,
+            f64_mul(r01, s[1]), f64_mul(r11, s[1]), f64_mul(r21, s[1]), 0.0,
+            f64_mul(r02, s[2]), f64_mul(r12, s[2]), f64_mul(r22, s[2]), 0.0,
+            t[0], t[1], t[2], 1.0,
+        ],
+    }
+}
+
+fn mat4_det3(m: &Mat4) -> f64 {
+    let a00 = m.m[0]; let a10 = m.m[1]; let a20 = m.m[2];
+    let a01 = m.m[4]; let a11 = m.m[5]; let a21 = m.m[6];
+    let a02 = m.m[8]; let a12 = m.m[9]; let a22 = m.m[10];
+    let c00 = f64_sub(f64_mul(a11, a22), f64_mul(a12, a21));
+    let c01 = f64_sub(f64_mul(a12, a20), f64_mul(a10, a22));
+    let c02 = f64_sub(f64_mul(a10, a21), f64_mul(a11, a20));
+    f64_add(f64_add(f64_mul(a00, c00), f64_mul(a01, c01)), f64_mul(a02, c02))
+}
+
+fn mat4_normal_mat3(m: &Mat4) -> ([f64; 9], bool) {
+    let a00 = m.m[0]; let a10 = m.m[1]; let a20 = m.m[2];
+    let a01 = m.m[4]; let a11 = m.m[5]; let a21 = m.m[6];
+    let a02 = m.m[8]; let a12 = m.m[9]; let a22 = m.m[10];
+    let c00 = f64_sub(f64_mul(a11, a22), f64_mul(a12, a21));
+    let c01 = f64_sub(f64_mul(a12, a20), f64_mul(a10, a22));
+    let c02 = f64_sub(f64_mul(a10, a21), f64_mul(a11, a20));
+    let c10 = f64_sub(f64_mul(a02, a21), f64_mul(a01, a22));
+    let c11 = f64_sub(f64_mul(a00, a22), f64_mul(a02, a20));
+    let c12 = f64_sub(f64_mul(a01, a20), f64_mul(a00, a21));
+    let c20 = f64_sub(f64_mul(a01, a12), f64_mul(a02, a11));
+    let c21 = f64_sub(f64_mul(a02, a10), f64_mul(a00, a12));
+    let c22 = f64_sub(f64_mul(a00, a11), f64_mul(a01, a10));
+
+    let det = mat4_det3(m);
+    let abs_det = if det < 0.0 { -det } else { det };
+    if abs_det < 1.0e-18 {
+        return ([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], false);
+    }
+    let inv = f64_div(1.0, det);
+    // Column-major inverse-transpose equals cofactor matrix scaled by 1/det.
+    (
+        [
+            f64_mul(c00, inv), f64_mul(c10, inv), f64_mul(c20, inv),
+            f64_mul(c01, inv), f64_mul(c11, inv), f64_mul(c21, inv),
+            f64_mul(c02, inv), f64_mul(c12, inv), f64_mul(c22, inv),
+        ],
+        det < 0.0,
+    )
+}
+
+fn transform_point(m: &Mat4, p: Vec3) -> Option<Vec3> {
+    let p64 = vec3_to_f64(p);
+    let ox = f64_add(f64_add(f64_mul(m.m[0], p64.x), f64_mul(m.m[4], p64.y)), f64_add(f64_mul(m.m[8], p64.z), m.m[12]));
+    let oy = f64_add(f64_add(f64_mul(m.m[1], p64.x), f64_mul(m.m[5], p64.y)), f64_add(f64_mul(m.m[9], p64.z), m.m[13]));
+    let oz = f64_add(f64_add(f64_mul(m.m[2], p64.x), f64_mul(m.m[6], p64.y)), f64_add(f64_mul(m.m[10], p64.z), m.m[14]));
+    Some(Vec3 {
+        x: f64_to_finite_f32(ox)?,
+        y: f64_to_finite_f32(oy)?,
+        z: f64_to_finite_f32(oz)?,
+    })
+}
+
+fn transform_dir_3x3(m: &[f64; 9], v: Vec3) -> Vec3 {
+    let v64 = vec3_to_f64(v);
+    let ox = f64_add(f64_add(f64_mul(m[0], v64.x), f64_mul(m[3], v64.y)), f64_mul(m[6], v64.z));
+    let oy = f64_add(f64_add(f64_mul(m[1], v64.x), f64_mul(m[4], v64.y)), f64_mul(m[7], v64.z));
+    let oz = f64_add(f64_add(f64_mul(m[2], v64.x), f64_mul(m[5], v64.y)), f64_mul(m[8], v64.z));
+    vec3f64_normalize_or(crate::types::Vec3f64 { x: ox, y: oy, z: oz }, vec3_default_up())
+}
+
+fn transform_tangent(m: &Mat4, t: Vec4, neg_det: bool) -> Vec4 {
+    let upper = [
+        m.m[0], m.m[1], m.m[2],
+        m.m[4], m.m[5], m.m[6],
+        m.m[8], m.m[9], m.m[10],
+    ];
+    let dir = transform_dir_3x3(&upper, Vec3 { x: t.x, y: t.y, z: t.z });
+    let w = if neg_det { -t.w } else { t.w };
+    Vec4 {
+        x: dir.x,
+        y: dir.y,
+        z: dir.z,
+        w: if MaybeNan::<f32>::new(w) < MaybeNan::<f32>::new(0.0) { -1.0 } else { 1.0 },
+    }
+}
+
+fn read_u32_le(data: &[u8], off: usize) -> Result<u32, ParseError> {
+    if off > data.len() || data.len() - off < 4 {
+        return Err(ParseError::MalformedData);
+    }
+    Ok(u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]))
+}
+
+fn read_u16_le(data: &[u8], off: usize) -> Result<u16, ParseError> {
+    if off > data.len() || data.len() - off < 2 {
+        return Err(ParseError::MalformedData);
+    }
+    Ok(u16::from_le_bytes([data[off], data[off + 1]]))
+}
+
+fn read_f32_le_finite(data: &[u8], off: usize) -> Result<f32, ParseError> {
+    if off > data.len() || data.len() - off < 4 {
+        return Err(ParseError::MalformedData);
+    }
+    let val = f32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+    if val.is_finite() {
+        Ok(val)
+    } else {
+        Err(ParseError::MalformedData)
+    }
+}
+
+fn component_byte_size(ct: usize) -> Result<usize, ParseError> {
+    match ct {
+        5120 | 5121 => Ok(1),
+        5122 | 5123 => Ok(2),
+        5125 | 5126 => Ok(4),
+        _ => Err(ParseError::UnsupportedFormat),
+    }
+}
+
+fn parse_wrap_mode(val: Option<usize>) -> WrapMode {
+    match val {
+        Some(33071) => WrapMode::ClampToEdge,
+        Some(33648) => WrapMode::MirroredRepeat,
+        _ => WrapMode::Repeat,
+    }
+}
+
+fn accessor_elem_base(
+    bvs: &[BufferView],
+    acc: &Accessor,
+    idx: usize,
+    buffers: &[BufferSlice<'_>],
+) -> Result<(usize, usize), ParseError> {
+    let bv_idx = match acc.buffer_view {
+        Some(i) => i,
+        None => return Err(ParseError::UnsupportedFormat),
+    };
+    if bv_idx >= bvs.len() {
+        return Err(ParseError::MalformedData);
+    }
+    let bv = bvs[bv_idx];
+    if bv.buffer >= buffers.len() {
+        return Err(ParseError::MalformedData);
+    }
+    let bin = buffers[bv.buffer].as_slice();
+    let csize = component_byte_size(acc.component_type)?;
+    let elem_size = match acc.elem_count.checked_mul(csize) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let stride = match bv.stride {
+        Some(s) if s >= elem_size => s,
+        Some(_) => return Err(ParseError::MalformedData),
+        None => elem_size,
+    };
+    let rel_elem = match idx.checked_mul(stride) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let acc_rel = match acc.byte_offset.checked_add(rel_elem) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    if acc_rel > bv.length || bv.length - acc_rel < elem_size {
+        return Err(ParseError::MalformedData);
+    }
+    let abs_off = match bv.offset.checked_add(acc_rel) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    if abs_off > bin.len() || bin.len() - abs_off < elem_size {
+        return Err(ParseError::MalformedData);
+    }
+    Ok((bv.buffer, abs_off))
+}
+
+/// Whether the file is long enough for the elements that an accessor claims, before room is made for them.
+fn has_last_element(bvs: &[BufferView], acc: &Accessor, buffers: &[BufferSlice<'_>]) -> Result<(), ParseError> {
+    if acc.count > 0 {
+        accessor_elem_base(bvs, acc, acc.count - 1, buffers)?;
+    }
+    Ok(())
+}
+
+fn read_index_at(
+    bvs: &[BufferView],
+    acc: &Accessor,
+    idx: usize,
+    buffers: &[BufferSlice<'_>],
+) -> Result<usize, ParseError> {
+    let (buf_idx, off) = accessor_elem_base(bvs, acc, idx, buffers)?;
+    if buf_idx >= buffers.len() {
+        return Err(ParseError::MalformedData);
+    }
+    let bin = buffers[buf_idx].as_slice();
+    match acc.component_type {
+        5121 => {
+            if off >= bin.len() {
+                return Err(ParseError::MalformedData);
+            }
+            Ok(bin[off] as usize)
+        }
+        5123 => Ok(read_u16_le(bin, off)? as usize),
+        5125 => Ok(read_u32_le(bin, off)? as usize),
+        _ => Err(ParseError::UnsupportedFormat),
+    }
+}
+
+fn read_uv_comp(acc: &Accessor, bin: &[u8], off: usize) -> Result<f32, ParseError> {
+    match acc.component_type {
+        5126 => read_f32_le_finite(bin, off),
+        5121 => {
+            if off >= bin.len() {
+                return Err(ParseError::MalformedData);
+            }
+            let v = bin[off] as f64;
+            let f = if acc.normalized { f64_div(v, 255.0) } else { v };
+            f64_to_finite_f32(f).ok_or(ParseError::MalformedData)
+        }
+        5123 => {
+            let v = read_u16_le(bin, off)? as f64;
+            let f = if acc.normalized { f64_div(v, 65535.0) } else { v };
+            f64_to_finite_f32(f).ok_or(ParseError::MalformedData)
+        }
+        _ => Err(ParseError::UnsupportedFormat),
+    }
+}
+
+fn parse_buffer_views(
+    doc: &JsonDoc<'_>,
+    buffers: &[BufferSlice<'_>],
+) -> Result<Vec<BufferView>, ParseError> {
+    let mut out: Vec<BufferView> = Vec::new();
+    let arr_id = match doc.obj_get(doc.root, b"bufferViews") {
+        Some(id) => id,
+        None => return Ok(out),
+    };
+    let n = doc.arr_len(arr_id);
+    let mut i: usize = 0;
+    while i < n {
+        let bv_id = match doc.arr_get(arr_id, i) {
+            Some(id) => id,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let buffer = match doc.obj_get(bv_id, b"buffer") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => 0,
+        };
+        if buffer >= buffers.len() {
+            return Err(ParseError::MalformedData);
+        }
+        let bin_len = buffers[buffer].as_slice().len();
+        let offset = match doc.obj_get(bv_id, b"byteOffset") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => 0,
+        };
+        let length = match doc.obj_get(bv_id, b"byteLength") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let stride = match doc.obj_get(bv_id, b"byteStride") {
+            Some(id) => Some(doc.as_usize(id).ok_or(ParseError::InvalidHeader)?),
+            None => None,
+        };
+        if offset > bin_len || bin_len - offset < length {
+            return Err(ParseError::MalformedData);
+        }
+        out.push(BufferView {
+            buffer,
+            offset,
+            length,
+            stride,
+        });
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn parse_accessors(doc: &JsonDoc<'_>) -> Result<Vec<Accessor>, ParseError> {
+    let mut out: Vec<Accessor> = Vec::new();
+    let arr_id = match doc.obj_get(doc.root, b"accessors") {
+        Some(id) => id,
+        None => return Ok(out),
+    };
+    let n = doc.arr_len(arr_id);
+    let mut i: usize = 0;
+    while i < n {
+        let a_id = match doc.arr_get(arr_id, i) {
+            Some(id) => id,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let buffer_view = match doc.obj_get(a_id, b"bufferView") {
+            Some(id) => Some(doc.as_usize(id).ok_or(ParseError::InvalidHeader)?),
+            None => None,
+        };
+        let byte_offset = match doc.obj_get(a_id, b"byteOffset") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => 0,
+        };
+        let component_type = match doc.obj_get(a_id, b"componentType") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let count = match doc.obj_get(a_id, b"count") {
+            Some(id) => doc.as_usize(id).ok_or(ParseError::InvalidHeader)?,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let normalized = match doc.obj_get(a_id, b"normalized") {
+            Some(id) => doc.as_bool(id).unwrap_or(false),
+            None => false,
+        };
+        let ty_id = match doc.obj_get(a_id, b"type") {
+            Some(id) => id,
+            None => return Err(ParseError::InvalidHeader),
+        };
+        let elem_count: usize = if doc.as_str_eq(ty_id, b"SCALAR") {
+            1
+        } else if doc.as_str_eq(ty_id, b"VEC2") {
+            2
+        } else if doc.as_str_eq(ty_id, b"VEC3") {
+            3
+        } else if doc.as_str_eq(ty_id, b"VEC4") {
+            4
+        } else if doc.as_str_eq(ty_id, b"MAT2") {
+            4
+        } else if doc.as_str_eq(ty_id, b"MAT3") {
+            9
+        } else if doc.as_str_eq(ty_id, b"MAT4") {
+            16
+        } else {
+            return Err(ParseError::InvalidHeader);
+        };
+        out.push(Accessor {
+            buffer_view,
+            byte_offset,
+            component_type,
+            count,
+            normalized,
+            elem_count,
+        });
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn clone_u8_vec(src: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(src.len());
+    out.extend_from_slice(src);
+    out
+}
+
+fn decode_image_range(
+    bin: &[u8],
+    jobs: &[Option<(usize, usize)>],
+    start: usize,
+    end: usize,
+    workers: usize,
+    room: &Room,
+) -> Result<Vec<Option<img_dec::Image>>, ParseError>
+    requires range_ok { start ≤ end }
+{
+    let count = end.saturating_sub(start);
+    if workers <= 1 || count <= 1 {
+        let mut out: Vec<Option<img_dec::Image>> = Vec::with_capacity(count);
+        let mut i = start;
+        while i < end {
+            if i >= jobs.len() {
+                out.push(None);
+                i += 1;
+                continue;
+            }
+            match jobs[i] {
+                Some((off, len)) => {
+                    if off > bin.len() || bin.len() - off < len {
+                        return Err(ParseError::MalformedData);
+                    }
+                    let raw = &bin[off..(off + len)];
+                    let img = match decode_image(raw, room) {
+                        Ok(d) => d,
+                        Err(DecodeError::TooLarge(error)) => return Err(ParseError::TooLarge(error)),
+                        Err(_) => return Err(ParseError::MalformedData),
+                    };
+                    out.push(Some(img));
+                }
+                None => out.push(None),
+            }
+            i += 1;
+        }
+        return Ok(out);
+    }
+
+    let mid = start + count / 2;
+    let left_workers = workers / 2;
+    let right_workers = workers - left_workers;
+    let (left_res, right_res) = thread::join(
+        move || decode_image_range(bin, jobs, start, mid, left_workers, room),
+        move || decode_image_range(bin, jobs, mid, end, right_workers, room),
+    );
+    let mut left = left_res?;
+    let mut right = right_res?;
+    left.append(&mut right);
+    Ok(left)
+}
+
+fn build_textures_from_decoded(
+    doc: &JsonDoc<'_>,
+    mut decoded_images: Vec<Option<img_dec::Image>>,
+    room: &Room,
+) -> Result<Vec<Texture>, ParseError> {
+    let mut wrap_s_list: Vec<WrapMode> = Vec::new();
+    let mut wrap_t_list: Vec<WrapMode> = Vec::new();
+    if let Some(samp_arr) = doc.obj_get(doc.root, b"samplers") {
+        let sn = doc.arr_len(samp_arr);
+        let mut si: usize = 0;
+        while si < sn {
+            if let Some(sid) = doc.arr_get(samp_arr, si) {
+                let ws = doc.obj_get(sid, b"wrapS").and_then(|v| doc.as_usize(v));
+                let wt = doc.obj_get(sid, b"wrapT").and_then(|v| doc.as_usize(v));
+                wrap_s_list.push(parse_wrap_mode(ws));
+                wrap_t_list.push(parse_wrap_mode(wt));
+            }
+            si += 1;
+        }
+    }
+
+    // Store raw decoded image index + sampler wraps, moving image bytes once when unshared.
+    let mut img_ref_count: Vec<usize> = Vec::with_capacity(decoded_images.len());
+    img_ref_count.resize(decoded_images.len(), 0);
+    let mut textures: Vec<Texture> = Vec::new();
+    if let Some(tex_arr) = doc.obj_get(doc.root, b"textures") {
+        let tn = doc.arr_len(tex_arr);
+        // First pass: count references so we clone only shared images.
+        let mut ti: usize = 0;
+        while ti < tn {
+            if let Some(tid) = doc.arr_get(tex_arr, ti) {
+                if let Some(src_id) = doc.obj_get(tid, b"source").and_then(|v| doc.as_usize(v)) {
+                    if src_id < img_ref_count.len() {
+                        img_ref_count[src_id] = img_ref_count[src_id].saturating_add(1);
+                    }
+                }
+            }
+            ti += 1;
+        }
+
+        ti = 0;
+        while ti < tn {
+            let mut ws = WrapMode::Repeat;
+            let mut wt = WrapMode::Repeat;
+            let mut img_opt: Option<usize> = None;
+            if let Some(tid) = doc.arr_get(tex_arr, ti) {
+                if let Some(samp_idx) = doc.obj_get(tid, b"sampler").and_then(|v| doc.as_usize(v)) {
+                    if samp_idx < wrap_s_list.len() && samp_idx < wrap_t_list.len() {
+                        ws = wrap_s_list[samp_idx];
+                        wt = wrap_t_list[samp_idx];
+                    }
+                }
+                img_opt = doc.obj_get(tid, b"source").and_then(|v| doc.as_usize(v));
+            }
+            match img_opt {
+                Some(src_idx) if src_idx < decoded_images.len() && src_idx < img_ref_count.len() => {
+                    let is_last = img_ref_count[src_idx] <= 1;
+                    if img_ref_count[src_idx] > 0 {
+                        img_ref_count[src_idx] -= 1;
+                    }
+                    if is_last {
+                        match decoded_images[src_idx].take() {
+                            Some(im) => textures.push(Texture {
+                                width: im.width,
+                                height: im.height,
+                                pixels: im.pixels,
+                                wrap_s: ws,
+                                wrap_t: wt,
+                            }),
+                            None => textures.push(Texture {
+                                width: 0,
+                                height: 0,
+                                pixels: Vec::new(),
+                                wrap_s: ws,
+                                wrap_t: wt,
+                            }),
+                        }
+                    } else {
+                        match &decoded_images[src_idx] {
+                            Some(im) => {
+                                room.take(im.pixels.len())?;
+                                textures.push(Texture {
+                                    width: im.width,
+                                    height: im.height,
+                                    pixels: clone_u8_vec(im.pixels.as_slice()),
+                                    wrap_s: ws,
+                                    wrap_t: wt,
+                                })
+                            }
+                            None => textures.push(Texture {
+                                width: 0,
+                                height: 0,
+                                pixels: Vec::new(),
+                                wrap_s: ws,
+                                wrap_t: wt,
+                            }),
+                        }
+                    }
+                }
+                _ => textures.push(Texture {
+                    width: 0,
+                    height: 0,
+                    pixels: Vec::new(),
+                    wrap_s: ws,
+                    wrap_t: wt,
+                }),
+            }
+            ti += 1;
+        }
+    }
+    Ok(textures)
+}
+
+fn parse_textures(
+    doc: &JsonDoc<'_>,
+    bvs: &[BufferView],
+    bin: &[u8],
+    threads: usize,
+    room: &Room,
+) -> Result<Vec<Texture>, ParseError> {
+    let mut jobs: Vec<Option<(usize, usize)>> = Vec::new();
+    if let Some(img_arr) = doc.obj_get(doc.root, b"images") {
+        let imn = doc.arr_len(img_arr);
+        let mut ii: usize = 0;
+        while ii < imn {
+            let img_id = match doc.arr_get(img_arr, ii) {
+                Some(id) => id,
+                None => return Err(ParseError::InvalidHeader),
+            };
+            if let Some(bv_id) = doc.obj_get(img_id, b"bufferView") {
+                let bv_idx = doc.as_usize(bv_id).ok_or(ParseError::InvalidHeader)?;
+                if bv_idx >= bvs.len() {
+                    return Err(ParseError::MalformedData);
+                }
+                let bv = bvs[bv_idx];
+                if bv.buffer != 0 || bv.offset > bin.len() || bin.len() - bv.offset < bv.length {
+                    return Err(ParseError::MalformedData);
+                }
+                jobs.push(Some((bv.offset, bv.length)));
+            } else if doc.obj_get(img_id, b"uri").is_some() {
+                return Err(ParseError::UnsupportedFormat);
+            } else {
+                jobs.push(None);
+            }
+            ii += 1;
+        }
+    }
+
+    let decoded_images: Vec<Option<img_dec::Image>> = if jobs.len() == 0 {
+        Vec::new()
+    } else {
+        let req_workers = if threads < 1 { 1 } else { threads };
+        let workers = if req_workers < jobs.len() { req_workers } else { jobs.len() };
+        decode_image_range(bin, jobs.as_slice(), 0, jobs.len(), workers, room)?
+    };
+    build_textures_from_decoded(doc, decoded_images, room)
+}
+
+fn tex_info_index(doc: &JsonDoc<'_>, obj_id: usize, key: &[u8]) -> Option<usize> {
+    let info = doc.obj_get(obj_id, key)?;
+    let idx_id = doc.obj_get(info, b"index")?;
+    doc.as_usize(idx_id)
+}
+
+fn parse_materials(doc: &JsonDoc<'_>) -> Vec<Material> {
+    let mut out: Vec<Material> = Vec::new();
+    let arr_id = match doc.obj_get(doc.root, b"materials") {
+        Some(id) => id,
+        None => return out,
+    };
+    let n = doc.arr_len(arr_id);
+    let mut i: usize = 0;
+    while i < n {
+        let mut mat = default_material();
+        mat.is_given = true;
+        if let Some(mid) = doc.arr_get(arr_id, i) {
+            if let Some(pbr) = doc.obj_get(mid, b"pbrMetallicRoughness") {
+                if let Some(bcf) = doc.obj_get(pbr, b"baseColorFactor").and_then(|v| doc.as_vec4(v)) {
+                    mat.base_color_factor = bcf;
+                }
+                mat.base_color_tex = tex_info_index(doc, pbr, b"baseColorTexture");
+                if let Some(mf) = doc.obj_get(pbr, b"metallicFactor").and_then(|v| doc.as_f32(v)) {
+                    mat.metallic_factor = mf;
+                }
+                if let Some(rf) = doc.obj_get(pbr, b"roughnessFactor").and_then(|v| doc.as_f32(v)) {
+                    mat.roughness_factor = rf;
+                }
+                mat.metallic_roughness_tex = tex_info_index(doc, pbr, b"metallicRoughnessTexture");
+            }
+            if let Some(nt) = doc.obj_get(mid, b"normalTexture") {
+                mat.normal_tex = doc.obj_get(nt, b"index").and_then(|v| doc.as_usize(v));
+                if let Some(sc) = doc.obj_get(nt, b"scale").and_then(|v| doc.as_f32(v)) {
+                    mat.normal_scale = sc;
+                }
+            }
+            if let Some(ot) = doc.obj_get(mid, b"occlusionTexture") {
+                mat.occlusion_tex = doc.obj_get(ot, b"index").and_then(|v| doc.as_usize(v));
+                if let Some(st) = doc.obj_get(ot, b"strength").and_then(|v| doc.as_f32(v)) {
+                    mat.occlusion_strength = st;
+                }
+            }
+            if let Some(ef) = doc.obj_get(mid, b"emissiveFactor").and_then(|v| doc.as_vec3(v)) {
+                mat.emissive_factor = ef;
+            }
+            mat.emissive_tex = tex_info_index(doc, mid, b"emissiveTexture");
+            if let Some(am) = doc.obj_get(mid, b"alphaMode") {
+                if doc.as_str_eq(am, b"MASK") {
+                    mat.alpha_mode = AlphaMode::Mask;
+                } else if doc.as_str_eq(am, b"BLEND") {
+                    mat.alpha_mode = AlphaMode::Blend;
+                } else {
+                    mat.alpha_mode = AlphaMode::Opaque;
+                }
+            }
+            if let Some(ac) = doc.obj_get(mid, b"alphaCutoff").and_then(|v| doc.as_f32(v)) {
+                mat.alpha_cutoff = ac;
+            }
+            if let Some(ds) = doc.obj_get(mid, b"doubleSided").and_then(|v| doc.as_bool(v)) {
+                mat.double_sided = ds;
+            }
+        }
+        out.push(mat);
+        i += 1;
+    }
+    out
+}
+
+fn node_local_matrix(doc: &JsonDoc<'_>, node_id: usize) -> Mat4 {
+    if let Some(mat_id) = doc.obj_get(node_id, b"matrix") {
+        if doc.arr_len(mat_id) == 16 {
+            let mut m = [0.0_f64; 16];
+            let mut ok = true;
+            let mut i: usize = 0;
+            while i < 16 {
+                match doc.arr_get(mat_id, i).and_then(|v| doc.as_f64(v)) {
+                    Some(x) => m[i] = x,
+                    None => ok = false,
+                }
+                i += 1;
+            }
+            if ok {
+                return Mat4 { m };
+            }
+        }
+    }
+    let mut t = [0.0_f64, 0.0, 0.0];
+    if let Some(tid) = doc.obj_get(node_id, b"translation") {
+        if doc.arr_len(tid) == 3 {
+            if let (Some(x), Some(y), Some(z)) = (
+                doc.arr_get(tid, 0).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(tid, 1).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(tid, 2).and_then(|v| doc.as_f64(v)),
+            ) {
+                t = [x, y, z];
+            }
+        }
+    }
+    let mut q = [0.0_f64, 0.0, 0.0, 1.0];
+    if let Some(rid) = doc.obj_get(node_id, b"rotation") {
+        if doc.arr_len(rid) == 4 {
+            if let (Some(x), Some(y), Some(z), Some(w)) = (
+                doc.arr_get(rid, 0).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(rid, 1).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(rid, 2).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(rid, 3).and_then(|v| doc.as_f64(v)),
+            ) {
+                q = [x, y, z, w];
+            }
+        }
+    }
+    let mut s = [1.0_f64, 1.0, 1.0];
+    if let Some(sid) = doc.obj_get(node_id, b"scale") {
+        if doc.arr_len(sid) == 3 {
+            if let (Some(x), Some(y), Some(z)) = (
+                doc.arr_get(sid, 0).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(sid, 1).and_then(|v| doc.as_f64(v)),
+                doc.arr_get(sid, 2).and_then(|v| doc.as_f64(v)),
+            ) {
+                s = [x, y, z];
+            }
+        }
+    }
+    mat4_from_trs(t, q, s)
+}
+
+fn push_prim_tri_checked(
+    triangles: &mut Vec<Triangle>,
+    vlen: usize,
+    i0: usize,
+    i1: usize,
+    i2: usize,
+    uv0: Vec2,
+    uv1: Vec2,
+    uv2: Vec2,
+    material_id: usize,
+) -> Result<(), ParseError>
+    requires valid_in { specs.all_valid_tris vlen triangles.old }
+    ensures valid_out { specs.all_valid_tris vlen triangles.new }
+{
+    if i0 < vlen && i1 < vlen && i2 < vlen {
+        triangles.push(Triangle {
+            i0,
+            i1,
+            i2,
+            uv0,
+            uv1,
+            uv2,
+            material_id,
+        });
+        Ok(())
+    } else {
+        Err(ParseError::MalformedData)
+    }
+}
+
+fn append_primitive(
+    doc: &JsonDoc<'_>,
+    bvs: &[BufferView],
+    accessors: &[Accessor],
+    buffers: &[BufferSlice<'_>],
+    prim_id: usize,
+    world: &Mat4,
+    positions: &mut Vec<Vec3>,
+    normals: &mut Vec<Vec3>,
+    tangents: &mut Vec<Vec4>,
+    triangles: &mut Vec<Triangle>,
+    materials: &mut Vec<Material>,
+    room: &Room,
+) -> Result<(), ParseError> {
+    if let Some(mode_id) = doc.obj_get(prim_id, b"mode") {
+        let mode = doc.as_usize(mode_id).ok_or(ParseError::InvalidHeader)?;
+        if mode != 4 {
+            // Skip non-triangle primitives (points, lines, strips, fans) gracefully.
+            return Ok(());
+        }
+    }
+    let attrs_id = match doc.obj_get(prim_id, b"attributes") {
+        Some(id) => id,
+        None => return Ok(()),
+    };
+    let pos_acc_idx = match doc.obj_get(attrs_id, b"POSITION").and_then(|v| doc.as_usize(v)) {
+        Some(i) => i,
+        None => return Ok(()),
+    };
+    if pos_acc_idx >= accessors.len() {
+        return Err(ParseError::MalformedData);
+    }
+    let pos_acc = accessors[pos_acc_idx];
+    if pos_acc.component_type != 5126 || pos_acc.elem_count != 3 {
+        return Err(ParseError::UnsupportedFormat);
+    }
+
+    let nrm_acc_opt = doc
+        .obj_get(attrs_id, b"NORMAL")
+        .and_then(|v| doc.as_usize(v))
+        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None });
+    let uv_acc_opt = doc
+        .obj_get(attrs_id, b"TEXCOORD_0")
+        .and_then(|v| doc.as_usize(v))
+        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None });
+    let tan_acc_opt = doc
+        .obj_get(attrs_id, b"TANGENT")
+        .and_then(|v| doc.as_usize(v))
+        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None });
+
+    let mat_id = match doc.obj_get(prim_id, b"material").and_then(|v| doc.as_usize(v)) {
+        Some(i) if i < materials.len() => i,
+        _ => {
+            let idx = materials.len();
+            materials.push(default_material());
+            idx
+        }
+    };
+
+    let (nrm_mat, neg_det) = mat4_normal_mat3(world);
+    let vcount = pos_acc.count;
+    let base_vert = positions.len();
+    has_last_element(bvs, &pos_acc, buffers)?;
+    room.take_all(vcount, CORNER_BYTES)?;
+    let mut prim_positions: Vec<Vec3> = Vec::with_capacity(vcount);
+    let mut prim_normals: Vec<Vec3> = Vec::with_capacity(vcount);
+    let mut prim_uvs: Vec<Vec2> = Vec::with_capacity(vcount);
+    let mut prim_tangents: Vec<Vec4> = Vec::with_capacity(vcount);
+
+    let has_valid_nrm = match nrm_acc_opt {
+        Some(a) => a.component_type == 5126 && a.elem_count == 3 && a.count == vcount,
+        None => false,
+    };
+
+    let mut vi: usize = 0;
+    while vi < vcount {
+        let (pbuf, poff) = accessor_elem_base(bvs, &pos_acc, vi, buffers)?;
+        if pbuf >= buffers.len() {
+            return Err(ParseError::MalformedData);
+        }
+        let pbin = buffers[pbuf].as_slice();
+        let poff4 = poff.checked_add(4).ok_or(ParseError::MalformedData)?;
+        let poff8 = poff.checked_add(8).ok_or(ParseError::MalformedData)?;
+        let raw_p = Vec3 {
+            x: read_f32_le_finite(pbin, poff)?,
+            y: read_f32_le_finite(pbin, poff4)?,
+            z: read_f32_le_finite(pbin, poff8)?,
+        };
+        let wp = transform_point(world, raw_p).ok_or(ParseError::MalformedData)?;
+        prim_positions.push(wp);
+
+        if has_valid_nrm {
+            if let Some(na) = nrm_acc_opt {
+                let (nbuf, noff) = accessor_elem_base(bvs, &na, vi, buffers)?;
+                if nbuf >= buffers.len() {
+                    return Err(ParseError::MalformedData);
+                }
+                let nbin = buffers[nbuf].as_slice();
+                let noff4 = noff.checked_add(4).ok_or(ParseError::MalformedData)?;
+                let noff8 = noff.checked_add(8).ok_or(ParseError::MalformedData)?;
+                let raw_n = Vec3 {
+                    x: read_f32_le_finite(nbin, noff)?,
+                    y: read_f32_le_finite(nbin, noff4)?,
+                    z: read_f32_le_finite(nbin, noff8)?,
+                };
+                prim_normals.push(transform_dir_3x3(&nrm_mat, raw_n));
+            }
+        }
+
+        let uv = match uv_acc_opt {
+            Some(ua) if ua.elem_count == 2 && ua.count == vcount => {
+                let (ubuf, uoff) = accessor_elem_base(bvs, &ua, vi, buffers)?;
+                if ubuf >= buffers.len() {
+                    return Err(ParseError::MalformedData);
+                }
+                let ubin = buffers[ubuf].as_slice();
+                let csize = component_byte_size(ua.component_type)?;
+                let voff = uoff.checked_add(csize).ok_or(ParseError::MalformedData)?;
+                let u = read_uv_comp(&ua, ubin, uoff)?;
+                let v = read_uv_comp(&ua, ubin, voff)?;
+                Vec2 { u, v }
+            }
+            _ => vec2_zero(),
+        };
+        prim_uvs.push(uv);
+
+        let tan = match tan_acc_opt {
+            Some(ta) if ta.component_type == 5126 && ta.elem_count == 4 && ta.count == vcount => {
+                let (tbuf, toff) = accessor_elem_base(bvs, &ta, vi, buffers)?;
+                if tbuf >= buffers.len() {
+                    return Err(ParseError::MalformedData);
+                }
+                let tbin = buffers[tbuf].as_slice();
+                let toff4 = toff.checked_add(4).ok_or(ParseError::MalformedData)?;
+                let toff8 = toff.checked_add(8).ok_or(ParseError::MalformedData)?;
+                let toff12 = toff.checked_add(12).ok_or(ParseError::MalformedData)?;
+                let raw_t = Vec4 {
+                    x: read_f32_le_finite(tbin, toff)?,
+                    y: read_f32_le_finite(tbin, toff4)?,
+                    z: read_f32_le_finite(tbin, toff8)?,
+                    w: read_f32_le_finite(tbin, toff12)?,
+                };
+                transform_tangent(world, raw_t, neg_det)
+            }
+            _ => vec4_zero(),
+        };
+        prim_tangents.push(tan);
+        vi += 1;
+    }
+
+    let mut local_tris: Vec<Triangle> = Vec::new();
+    let idx_acc_opt = doc
+        .obj_get(prim_id, b"indices")
+        .and_then(|v| doc.as_usize(v))
+        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None });
+    let total_indices = match idx_acc_opt {
+        Some(ia) => ia.count,
+        None => vcount,
+    };
+    if let Some(ia) = idx_acc_opt {
+        has_last_element(bvs, &ia, buffers)?;
+    }
+    let tri_count = total_indices / 3;
+    room.take_all(tri_count, TRIANGLE_BYTES)?;
+    let mut ti: usize = 0;
+    while ti < tri_count {
+        let base_i = ti * 3;
+        let (li0, li1_raw, li2_raw) = match idx_acc_opt {
+            Some(ia) => {
+                if ia.elem_count != 1 {
+                    return Err(ParseError::MalformedData);
+                }
+                (
+                    read_index_at(bvs, &ia, base_i, buffers)?,
+                    read_index_at(bvs, &ia, base_i + 1, buffers)?,
+                    read_index_at(bvs, &ia, base_i + 2, buffers)?,
+                )
+            }
+            None => (base_i, base_i + 1, base_i + 2),
+        };
+        if li0 >= vcount || li1_raw >= vcount || li2_raw >= vcount {
+            return Err(ParseError::MalformedData);
+        }
+        let (li1, li2) = if neg_det {
+            (li2_raw, li1_raw)
+        } else {
+            (li1_raw, li2_raw)
+        };
+        let uv0 = if li0 < prim_uvs.len() { prim_uvs[li0] } else { vec2_zero() };
+        let uv1 = if li1 < prim_uvs.len() { prim_uvs[li1] } else { vec2_zero() };
+        let uv2 = if li2 < prim_uvs.len() { prim_uvs[li2] } else { vec2_zero() };
+        local_tris.push(Triangle {
+            i0: li0,
+            i1: li1,
+            i2: li2,
+            uv0,
+            uv1,
+            uv2,
+            material_id: mat_id,
+        });
+        ti += 1;
+    }
+
+    let final_prim_normals = if has_valid_nrm && prim_normals.len() == prim_positions.len() {
+        prim_normals
+    } else {
+        compute_smooth_normals(prim_positions.as_slice(), local_tris.as_slice())
+    };
+
+    if final_prim_normals.len() != prim_positions.len() || prim_tangents.len() != prim_positions.len() {
+        return Err(ParseError::MalformedData);
+    }
+
+    let mut pi: usize = 0;
+    while pi < prim_positions.len() {
+        positions.push(prim_positions[pi]);
+        normals.push(final_prim_normals[pi]);
+        tangents.push(prim_tangents[pi]);
+        pi += 1;
+    }
+
+    let vlen = positions.len();
+    let mut lti: usize = 0;
+    while lti < local_tris.len() {
+        let lt = local_tris[lti];
+        let gi0 = match base_vert.checked_add(lt.i0) {
+            Some(v) => v,
+            None => return Err(ParseError::MalformedData),
+        };
+        let gi1 = match base_vert.checked_add(lt.i1) {
+            Some(v) => v,
+            None => return Err(ParseError::MalformedData),
+        };
+        let gi2 = match base_vert.checked_add(lt.i2) {
+            Some(v) => v,
+            None => return Err(ParseError::MalformedData),
+        };
+        if gi0 >= vlen || gi1 >= vlen || gi2 >= vlen {
+            return Err(ParseError::MalformedData);
+        }
+        triangles.push(Triangle {
+            i0: gi0,
+            i1: gi1,
+            i2: gi2,
+            uv0: lt.uv0,
+            uv1: lt.uv1,
+            uv2: lt.uv2,
+            material_id: lt.material_id,
+        });
+        lti += 1;
+    }
+    Ok(())
+}
+
+fn split_glb_chunks<'a>(bytes: &'a [u8]) -> Result<(&'a [u8], &'a [u8]), ParseError> {
+    if bytes.len() < 12 {
+        return Err(ParseError::InvalidHeader);
+    }
+    let magic = read_u32_le(bytes, 0)?;
+    let version = read_u32_le(bytes, 4)?;
+    let total_len = read_u32_le(bytes, 8)? as usize;
+    if magic != GLB_MAGIC {
+        return Err(ParseError::InvalidHeader);
+    }
+    if version != 2 {
+        return Err(ParseError::UnsupportedFormat);
+    }
+    if total_len < 20 || total_len > bytes.len() {
+        return Err(ParseError::MalformedData);
+    }
+
+    let mut pos: usize = 12;
+    let mut json_slice: Option<&[u8]> = None;
+    let mut bin_slice: &[u8] = &[];
+
+    while pos < total_len {
+        if total_len - pos < 8 {
+            return Err(ParseError::MalformedData);
+        }
+        let chunk_len = read_u32_le(bytes, pos)? as usize;
+        let chunk_type = read_u32_le(bytes, pos + 4)?;
+        let data_off = pos + 8;
+        if total_len - data_off < chunk_len {
+            return Err(ParseError::MalformedData);
+        }
+        if chunk_type == CHUNK_JSON {
+            if json_slice.is_none() {
+                json_slice = Some(&bytes[data_off..(data_off + chunk_len)]);
+            }
+        } else if chunk_type == CHUNK_BIN {
+            if bin_slice.len() == 0 {
+                bin_slice = &bytes[data_off..(data_off + chunk_len)];
+            }
+        }
+        pos = data_off + chunk_len;
+    }
+
+    let raw_json = match json_slice {
+        Some(j) => j,
+        None => return Err(ParseError::InvalidHeader),
+    };
+    Ok((raw_json, bin_slice))
+}
+
+fn resolve_gltf_object_name(doc: &JsonDoc<'_>, node_id: usize, mesh_id: usize) -> String {
+    if let Some(name_id) = doc.obj_get(node_id, b"name") {
+        if let Some(raw) = doc.as_str_unescaped(name_id) {
+            if let Ok(s) = core::str::from_utf8(raw.as_slice()) {
+                if !s.is_empty() {
+                    return String::from(s);
+                }
+            }
+        }
+    }
+    if let Some(name_id) = doc.obj_get(mesh_id, b"name") {
+        if let Some(raw) = doc.as_str_unescaped(name_id) {
+            if let Ok(s) = core::str::from_utf8(raw.as_slice()) {
+                if !s.is_empty() {
+                    return String::from(s);
+                }
+            }
+        }
+    }
+    String::from("default")
+}
+
+fn extract_gltf_geometry(
+    doc: &JsonDoc<'_>,
+    bvs: &[BufferView],
+    accessors: &[Accessor],
+    buffers: &[BufferSlice<'_>],
+    room: &Room,
+) -> Result<(Vec<Vec3>, Vec<Vec3>, Vec<Vec4>, Vec<Triangle>, Vec<Material>, Vec<String>, Vec<usize>), ParseError> {
+    let mut materials = parse_materials(doc);
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut normals: Vec<Vec3> = Vec::new();
+    let mut tangents: Vec<Vec4> = Vec::new();
+    let mut triangles: Vec<Triangle> = Vec::new();
+    let mut object_names: Vec<String> = Vec::new();
+    let mut triangle_objects: Vec<usize> = Vec::new();
+
+    let nodes_arr = match doc.obj_get(doc.root, b"nodes") {
+        Some(id) => id,
+        None => return Err(ParseError::EmptyInput),
+    };
+    let node_count = doc.arr_len(nodes_arr);
+    let meshes_arr = match doc.obj_get(doc.root, b"meshes") {
+        Some(id) => id,
+        None => return Err(ParseError::EmptyInput),
+    };
+    let mesh_count = doc.arr_len(meshes_arr);
+
+    let mut stack: Vec<NodeTask> = Vec::new();
+    if let Some(scenes_arr) = doc.obj_get(doc.root, b"scenes") {
+        let scene_idx = doc
+            .obj_get(doc.root, b"scene")
+            .and_then(|v| doc.as_usize(v))
+            .unwrap_or(0);
+        if let Some(scene_id) = doc.arr_get(scenes_arr, scene_idx) {
+            if let Some(roots_arr) = doc.obj_get(scene_id, b"nodes") {
+                let rn = doc.arr_len(roots_arr);
+                let mut ri: usize = 0;
+                while ri < rn {
+                    if let Some(ni) = doc.arr_get(roots_arr, ri).and_then(|v| doc.as_usize(v)) {
+                        if ni < node_count {
+                            stack.push(NodeTask {
+                                node_idx: ni,
+                                depth: 0,
+                                world: mat4_identity(),
+                            });
+                        }
+                    }
+                    ri += 1;
+                }
+            }
+        }
+    } else {
+        let mut ni: usize = 0;
+        while ni < node_count {
+            stack.push(NodeTask {
+                node_idx: ni,
+                depth: 0,
+                world: mat4_identity(),
+            });
+            ni += 1;
+        }
+    }
+
+    let mut visited_count: usize = 0;
+    let max_visits = node_count.saturating_mul(4).saturating_add(64);
+    while let Some(task) = stack.pop() {
+        visited_count = visited_count.saturating_add(1);
+        if visited_count > max_visits || task.depth > MAX_NODE_DEPTH {
+            return Err(ParseError::InvalidHeader);
+        }
+        if task.node_idx >= node_count {
+            continue;
+        }
+        let node_id = match doc.arr_get(nodes_arr, task.node_idx) {
+            Some(id) => id,
+            None => continue,
+        };
+        let local = node_local_matrix(doc, node_id);
+        let world = mat4_mul(&task.world, &local);
+
+        if let Some(mi) = doc.obj_get(node_id, b"mesh").and_then(|v| doc.as_usize(v)) {
+            if mi < mesh_count {
+                if let Some(mesh_id) = doc.arr_get(meshes_arr, mi) {
+                    let obj_name = resolve_gltf_object_name(doc, node_id, mesh_id);
+                    if let Some(prims_arr) = doc.obj_get(mesh_id, b"primitives") {
+                        let pn = doc.arr_len(prims_arr);
+                        let mut pi: usize = 0;
+                        let node_tri_start = triangles.len();
+                        while pi < pn {
+                            if let Some(pid) = doc.arr_get(prims_arr, pi) {
+                                append_primitive(
+                                    doc,
+                                    bvs,
+                                    accessors,
+                                    buffers,
+                                    pid,
+                                    &world,
+                                    &mut positions,
+                                    &mut normals,
+                                    &mut tangents,
+                                    &mut triangles,
+                                    &mut materials,
+                                    room,
+                                )?;
+                            }
+                            pi += 1;
+                        }
+                        if triangles.len() > node_tri_start {
+                            let obj_id = intern_object_name(&mut object_names, obj_name.as_str());
+                            let mut toi = node_tri_start;
+                            while toi < triangles.len() {
+                                triangle_objects.push(obj_id);
+                                toi += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(children) = doc.obj_get(node_id, b"children") {
+            let cn = doc.arr_len(children);
+            let mut ci: usize = 0;
+            while ci < cn {
+                if let Some(child_idx) = doc.arr_get(children, ci).and_then(|v| doc.as_usize(v)) {
+                    if child_idx < node_count {
+                        stack.push(NodeTask {
+                            node_idx: child_idx,
+                            depth: task.depth + 1,
+                            world,
+                        });
+                    }
+                }
+                ci += 1;
+            }
+        }
+    }
+
+    if positions.len() == 0 {
+        return Err(ParseError::EmptyInput);
+    }
+    Ok((positions, normals, tangents, triangles, materials, object_names, triangle_objects))
+}
+
+fn finish_gltf_mesh(
+    positions: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    tangents: Vec<Vec4>,
+    triangles: Vec<Triangle>,
+    materials: Vec<Material>,
+    textures: Vec<Texture>,
+    object_names: Vec<String>,
+    triangle_objects: Vec<usize>,
+) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    // Re-validate invariant right before returning so `valid_mesh` is trivially discharged.
+    if normals.len() != positions.len() {
+        return Err(ParseError::MalformedData);
+    }
+    let vlen = positions.len();
+    let mut checked_tris: Vec<Triangle> = Vec::with_capacity(triangles.len());
+    let mut ti: usize = 0;
+    while ti < triangles.len() {
+        let tr = triangles[ti];
+        push_prim_tri_checked(
+            &mut checked_tris,
+            vlen,
+            tr.i0,
+            tr.i1,
+            tr.i2,
+            tr.uv0,
+            tr.uv1,
+            tr.uv2,
+            tr.material_id,
+        )?;
+        ti += 1;
+    }
+
+    Ok(Mesh {
+        positions,
+        normals,
+        tangents,
+        triangles: checked_tris,
+        materials,
+        textures,
+        object_names,
+        triangle_objects,
+    })
+}
+
+/// Parses a glTF 2.0 binary (`.glb`) file using up to `threads` workers for image decoding.
+pub fn parse_glb_with_threads(bytes: &[u8], threads: usize, room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    let (raw_json, bin_slice) = split_glb_chunks(bytes)?;
+    let doc = crate::json::parse_json(raw_json)?;
+
+    if let Some(ext_req) = doc.obj_get(doc.root, b"extensionsRequired") {
+        if doc.arr_len(ext_req) > 0 {
+            return Err(ParseError::UnsupportedFormat);
+        }
+    }
+
+    let mut buffers: Vec<BufferSlice<'_>> = Vec::with_capacity(1);
+    buffers.push(BufferSlice::Borrowed(bin_slice));
+    let bvs = parse_buffer_views(&doc, buffers.as_slice())?;
+    let accessors = parse_accessors(&doc)?;
+    let textures = parse_textures(&doc, bvs.as_slice(), bin_slice, threads, room)?;
+    let (positions, normals, tangents, triangles, materials, object_names, triangle_objects) =
+        extract_gltf_geometry(&doc, bvs.as_slice(), accessors.as_slice(), buffers.as_slice(), room)?;
+    finish_gltf_mesh(positions, normals, tangents, triangles, materials, textures, object_names, triangle_objects)
+}
+
+/// Parses a glTF 2.0 binary (`.glb`) file with embedded textures and PBR materials.
+pub fn parse_glb(bytes: &[u8], room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    parse_glb_with_threads(bytes, 1, room)
+}

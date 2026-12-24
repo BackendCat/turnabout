@@ -1,0 +1,426 @@
+//! Pure byte-slice ASCII Wavefront OBJ parser.
+//!
+//! Supports `v`, `vt`, `vn`, `f` (`v`, `v/vt`, `v//vn`, `v/vt/vn`), negative
+//! relative indices, fan triangulation for n-gons (`n >= 3`), CRLF/extra spaces,
+//! comments, and unknown directive skipping. Rejects non-finite coordinates and
+//! invalid/out-of-range indices. Guarantees every emitted triangle index is
+//! strictly less than `positions.len()`.
+
+use crate::types::{
+    Mesh, ParseError, Triangle, Vec2, Vec3, Vec3f64, compute_smooth_normals, eq_bytes,
+    intern_object_name, next_line, next_token, parse_ascii_f32, parse_ascii_i64, trim_ascii_ws,
+    vec2_zero, vec3_default_up, vec3_to_f64, vec3f64_add, vec3f64_normalize_or, vec3f64_zero,
+};
+use room::Room;
+
+/// What each thing takes in lists that grow, with the normals that are computed from them.
+const POSITION_BYTES: usize = 80;
+const TEXCOORD_BYTES: usize = 16;
+const NORMAL_BYTES: usize = 24;
+const CORNER_BYTES: usize = 112;
+const TRIANGLE_BYTES: usize = 128;
+
+#[derive(Clone, Copy, Drop)]
+struct FaceCorner {
+    pos: usize,
+    uv: Vec2,
+    vn: Option<usize>,
+}
+
+#[derive(Clone, Copy, Drop)]
+struct VnRef {
+    pos: usize,
+    vn: usize,
+}
+
+#[total]
+fn resolve_obj_index(tok: &[u8], current_len: usize) -> Result<usize, ParseError>
+    ensures in_bounds { (idx : _) → result ≡ Ok idx → idx < current_len }
+{
+    let raw = match parse_ascii_i64(tok) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    if raw > 0 {
+        let one_based = raw.cast_unsigned();
+        if one_based > (current_len as u64) {
+            return Err(ParseError::MalformedData);
+        }
+        Ok((one_based - 1) as usize)
+    } else if raw < 0 {
+        if raw == i64::MIN {
+            return Err(ParseError::MalformedData);
+        }
+        let back = (-raw).cast_unsigned();
+        if back > (current_len as u64) {
+            return Err(ParseError::MalformedData);
+        }
+        Ok(current_len - (back as usize))
+    } else {
+        Err(ParseError::MalformedData)
+    }
+}
+
+#[total]
+fn parse_vertex_pos(line: &[u8], pos: &mut usize) -> Result<Vec3, ParseError>
+    requires pos_le { pos.old ≤ length line.now }
+{
+    let tx = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let ty = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let tz = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let x = match parse_ascii_f32(tx) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let y = match parse_ascii_f32(ty) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let z = match parse_ascii_f32(tz) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    // Optional homogeneous `w` coordinate: ignore trailing inline comment, reject non-finite/invalid.
+    if let Some(tw) = next_token(line, pos) {
+        if tw[0] != b'#' && parse_ascii_f32(tw).is_none() {
+            return Err(ParseError::MalformedData);
+        }
+    }
+    Ok(Vec3 { x, y, z })
+}
+
+/// A coordinate that is no number is written by Blender where a face has no area on its image. Any place serves there.
+#[total]
+fn parse_image_coordinate(tok: &[u8]) -> Option<f32> {
+    let is_no_number = tok.eq_ignore_ascii_case(b"nan") || tok.eq_ignore_ascii_case(b"-nan");
+    if is_no_number { Some(0.0) } else { parse_ascii_f32(tok) }
+}
+
+#[total]
+fn parse_texcoord(line: &[u8], pos: &mut usize) -> Result<Vec2, ParseError>
+    requires pos_le { pos.old ≤ length line.now }
+{
+    let tu = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let u = match parse_image_coordinate(tu) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let v = match next_token(line, pos) {
+        Some(tv) => {
+            if tv[0] == b'#' {
+                return Ok(Vec2 { u, v: 0.0 });
+            }
+            match parse_image_coordinate(tv) {
+                Some(val) => val,
+                None => return Err(ParseError::MalformedData),
+            }
+        }
+        None => 0.0,
+    };
+    // Optional `w` texture coordinate: ignore trailing inline comment, reject non-finite/invalid.
+    if let Some(tw) = next_token(line, pos) {
+        if tw[0] != b'#' && parse_image_coordinate(tw).is_none() {
+            return Err(ParseError::MalformedData);
+        }
+    }
+    Ok(Vec2 { u, v })
+}
+
+#[total]
+fn parse_vertex_normal(line: &[u8], pos: &mut usize) -> Result<Vec3, ParseError>
+    requires pos_le { pos.old ≤ length line.now }
+{
+    let tx = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let ty = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let tz = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let x = match parse_ascii_f32(tx) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let y = match parse_ascii_f32(ty) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let z = match parse_ascii_f32(tz) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    Ok(Vec3 { x, y, z })
+}
+
+#[total]
+fn split_slashes<'a>(tok: &'a [u8]) -> Result<(&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>), ParseError> {
+    let len = tok.len();
+    if len == 0 {
+        return Err(ParseError::MalformedData);
+    }
+    let mut first_slash: Option<usize> = None;
+    let mut second_slash: Option<usize> = None;
+    let mut i: usize = 0;
+    while i < len {
+        if tok[i] == b'/' {
+            if first_slash.is_none() {
+                first_slash = Some(i);
+            } else if second_slash.is_none() {
+                second_slash = Some(i);
+            } else {
+                return Err(ParseError::MalformedData);
+            }
+        }
+        i += 1;
+    }
+
+    match (first_slash, second_slash) {
+        (None, _) => Ok((tok, None, None)),
+        (Some(s1), None) => {
+            let p0 = &tok[0..s1];
+            let p1 = &tok[(s1 + 1)..len];
+            let uv = if p1.len() == 0 { None } else { Some(p1) };
+            Ok((p0, uv, None))
+        }
+        (Some(s1), Some(s2)) => {
+            let p0 = &tok[0..s1];
+            let p1 = &tok[(s1 + 1)..s2];
+            let p2 = &tok[(s2 + 1)..len];
+            let uv = if p1.len() == 0 { None } else { Some(p1) };
+            let vn = if p2.len() == 0 { None } else { Some(p2) };
+            Ok((p0, uv, vn))
+        }
+    }
+}
+
+#[total]
+fn parse_face_corner(
+    tok: &[u8],
+    pos_len: usize,
+    texcoords: &[Vec2],
+    vn_len: usize,
+) -> Result<FaceCorner, ParseError> {
+    let (v_tok, vt_tok, vn_tok) = split_slashes(tok)?;
+    let v_idx = resolve_obj_index(v_tok, pos_len)?;
+    let uv = match vt_tok {
+        Some(t) => {
+            let vt_idx = resolve_obj_index(t, texcoords.len())?;
+            texcoords[vt_idx]
+        }
+        None => vec2_zero(),
+    };
+    let vn = match vn_tok {
+        Some(t) => Some(resolve_obj_index(t, vn_len)?),
+        None => None,
+    };
+    Ok(FaceCorner { pos: v_idx, uv, vn })
+}
+
+#[total]
+fn build_normals(
+    positions: &[Vec3],
+    triangles: &[Triangle],
+    raw_normals: &[Vec3],
+    vn_refs: &[VnRef],
+) -> Vec<Vec3>
+    ensures same_len { length result ≡ length positions.now }
+{
+    let vlen = positions.len();
+    if vn_refs.len() == 0 {
+        return compute_smooth_normals(positions, triangles);
+    }
+
+    let fallback = compute_smooth_normals(positions, triangles);
+    let mut accum: Vec<Vec3f64> = Vec::with_capacity(vlen);
+    let mut seen: Vec<bool> = Vec::with_capacity(vlen);
+    let mut i: usize = 0;
+    while i < vlen {
+        accum.push(vec3f64_zero());
+        seen.push(false);
+        i += 1;
+    }
+
+    let mut r: usize = 0;
+    while r < vn_refs.len() {
+        let entry = vn_refs[r];
+        if entry.pos < vlen && entry.vn < raw_normals.len() {
+            let n = raw_normals[entry.vn];
+            if let Some(sum) = vec3f64_add(accum[entry.pos], vec3_to_f64(n)) {
+                accum[entry.pos] = sum;
+                seen[entry.pos] = true;
+            }
+        }
+        r += 1;
+    }
+
+    let mut out: Vec<Vec3> = Vec::with_capacity(vlen);
+    let mut j: usize = 0;
+    while j < vlen {
+        if seen[j] {
+            let fb = if j < fallback.len() { fallback[j] } else { vec3_default_up() };
+            out.push(vec3f64_normalize_or(accum[j], fb));
+        } else if j < fallback.len() {
+            out.push(fallback[j]);
+        } else {
+            out.push(vec3_default_up());
+        }
+        j += 1;
+    }
+    out
+}
+
+#[total]
+fn parse_obj_name_slice<'a>(line: &'a [u8], start: usize) -> &'a [u8] {
+    if start >= line.len() {
+        return b"default";
+    }
+    let mut end = start;
+    while end < line.len() && line[end] != b'#' {
+        end += 1;
+    }
+    let trimmed = trim_ascii_ws(&line[start..end]);
+    if trimmed.len() == 0 {
+        b"default"
+    } else {
+        trimmed
+    }
+}
+
+#[total]
+fn intern_obj_name_bytes(names: &mut Vec<String>, raw: &[u8]) -> usize {
+    let text = match core::str::from_utf8(raw) {
+        Ok(s) if s.len() > 0 => s,
+        _ => "default",
+    };
+    intern_object_name(names, text)
+}
+
+pub fn parse_obj(bytes: &[u8], room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    if bytes.len() == 0 {
+        return Err(ParseError::EmptyInput);
+    }
+
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut texcoords: Vec<Vec2> = Vec::new();
+    let mut raw_normals: Vec<Vec3> = Vec::new();
+    let mut triangles: Vec<Triangle> = Vec::new();
+    let mut object_names: Vec<String> = Vec::new();
+    let mut triangle_objects: Vec<usize> = Vec::new();
+    let mut active_obj_bytes: &[u8] = b"default";
+    let mut vn_refs: Vec<VnRef> = Vec::new();
+    let mut corners: Vec<FaceCorner> = Vec::new();
+
+    let mut cursor: usize = 0;
+    while let Some(raw_line) = next_line(bytes, &mut cursor) {
+        let line = trim_ascii_ws(raw_line);
+        if line.len() == 0 || line[0] == b'#' {
+            continue;
+        }
+        let mut lpos: usize = 0;
+        let kw = match next_token(line, &mut lpos) {
+            Some(t) => t,
+            None => continue,
+        };
+        if kw[0] == b'#' {
+            continue;
+        }
+
+        if eq_bytes(kw, b"v") {
+            let v = parse_vertex_pos(line, &mut lpos)?;
+            room.take(POSITION_BYTES)?;
+            positions.push(v);
+        } else if eq_bytes(kw, b"vt") {
+            let uv = parse_texcoord(line, &mut lpos)?;
+            room.take(TEXCOORD_BYTES)?;
+            texcoords.push(uv);
+        } else if eq_bytes(kw, b"vn") {
+            let n = parse_vertex_normal(line, &mut lpos)?;
+            room.take(NORMAL_BYTES)?;
+            raw_normals.push(n);
+        } else if eq_bytes(kw, b"f") {
+            corners.clear();
+            while let Some(tok) = next_token(line, &mut lpos) {
+                if tok[0] == b'#' {
+                    break;
+                }
+                let corner = parse_face_corner(tok, positions.len(), &texcoords, raw_normals.len())?;
+                room.take(CORNER_BYTES)?;
+                corners.push(corner);
+            }
+            if corners.len() < 3 {
+                return Err(ParseError::MalformedData);
+            }
+
+            room.take_all(corners.len() - 2, TRIANGLE_BYTES)?;
+            let mut c: usize = 0;
+            while c < corners.len() {
+                let corner = corners[c];
+                if let Some(vn_idx) = corner.vn {
+                    vn_refs.push(VnRef { pos: corner.pos, vn: vn_idx });
+                }
+                c += 1;
+            }
+
+            let obj_id = intern_obj_name_bytes(&mut object_names, active_obj_bytes);
+            let c0 = corners[0];
+            let mut k: usize = 1;
+            while k + 1 < corners.len() {
+                let c1 = corners[k];
+                let c2 = corners[k + 1];
+                if c0.pos < positions.len() && c1.pos < positions.len() && c2.pos < positions.len() {
+                    triangles.push(Triangle {
+                        i0: c0.pos,
+                        i1: c1.pos,
+                        i2: c2.pos,
+                        uv0: c0.uv,
+                        uv1: c1.uv,
+                        uv2: c2.uv,
+                        material_id: 0,
+                    });
+                    triangle_objects.push(obj_id);
+                } else {
+                    return Err(ParseError::MalformedData);
+                }
+                k += 1;
+            }
+        } else if eq_bytes(kw, b"o") || eq_bytes(kw, b"g") {
+            active_obj_bytes = parse_obj_name_slice(line, lpos);
+        }
+        // Other OBJ directives (s, mtllib, usemtl, l, p, vp, ...) are skipped gracefully.
+    }
+
+    if positions.len() == 0 && texcoords.len() == 0 && raw_normals.len() == 0 && triangles.len() == 0 {
+        return Err(ParseError::EmptyInput);
+    }
+
+    let normals = build_normals(&positions, &triangles, &raw_normals, &vn_refs);
+    Ok(Mesh {
+        positions,
+        normals,
+        tangents: Vec::new(),
+        triangles,
+        materials: Vec::new(),
+        textures: Vec::new(),
+        object_names,
+        triangle_objects,
+    })
+}

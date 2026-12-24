@@ -1,0 +1,1306 @@
+//! Pure Rattle JPEG decoder supporting Baseline (SOF0) and Progressive (SOF2),
+//! grayscale (1-component) and YCbCr (3-component, 4:4:4 / 4:2:2 / 4:2:0 / general 1..=4).
+
+use crate::types::{DecodeError, Image};
+use room::Room;
+
+/// A coefficient takes two bytes, and one more once it is a sample of a plane.
+const COEFFICIENT_BYTES: usize = 3;
+
+
+const ZIGZAG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10,
+    17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+/// Exact fixed-point DCT basis `round(c(u) * cos((2x+1)*u*pi/16) * 4096)`.
+const IDCT_W: [i64; 64] = [
+    2896, 2896, 2896, 2896, 2896, 2896, 2896, 2896,
+    4017, 3406, 2276, 799, -799, -2276, -3406, -4017,
+    3784, 1567, -1567, -3784, -3784, -1567, 1567, 3784,
+    3406, -799, -4017, -2276, 2276, 4017, 799, -3406,
+    2896, -2896, -2896, 2896, 2896, -2896, -2896, 2896,
+    2276, -4017, 799, 3406, -3406, -799, 4017, -2276,
+    1567, -3784, 3784, -1567, -1567, 3784, -3784, 1567,
+    799, -2276, 3406, -4017, 4017, -3406, 2276, -799,
+];
+
+#[derive(Clone, Copy, Drop)]
+struct Component {
+    id: u8,
+    h_samp: usize,
+    v_samp: usize,
+    tq: usize,
+    blocks_x: usize,
+    blocks_y: usize,
+    comp_w: usize,
+    comp_h: usize,
+    coeff_offset: usize,
+}
+
+#[derive(Drop)]
+struct JpegHuff {
+    valid: bool,
+    counts: [u16; 17],
+    symbols: Vec<u8>,
+}
+
+impl JpegHuff {
+    #[total]
+    fn empty() -> JpegHuff {
+        JpegHuff {
+            valid: false,
+            counts: [0_u16; 17],
+            symbols: Vec::new(),
+        }
+    }
+
+    #[total]
+    fn decode(&self, er: &mut EntropyReader<'_>) -> Result<u8, DecodeError> {
+        if !self.valid {
+            return Err(DecodeError::CorruptData);
+        }
+        let mut code: u32 = 0;
+        let mut first: u32 = 0;
+        let mut index: usize = 0;
+        let mut len: usize = 1;
+        'jhuff_dec: while len <= 16 {
+            let bit = er.read_bit()?;
+            code = (code << 1) | bit;
+            let count = self.counts[len] as u32;
+            if code >= first && code - first < count {
+                let sym_idx = match index.checked_add((code - first) as usize) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                if sym_idx < self.symbols.len() {
+                    return Ok(self.symbols[sym_idx]);
+                } else {
+                    return Err(DecodeError::CorruptData);
+                }
+            }
+            index = match index.checked_add(count as usize) {
+                Some(v) => v,
+                None => return Err(DecodeError::CorruptData),
+            };
+            first = match first.checked_add(count) {
+                Some(v) => match v.checked_mul(2) {
+                    Some(w) => w,
+                    None => return Err(DecodeError::CorruptData),
+                },
+                None => return Err(DecodeError::CorruptData),
+            };
+            len += 1;
+        }
+        Err(DecodeError::CorruptData)
+    }
+}
+
+#[derive(Drop)]
+struct EntropyReader<'a> {
+    data: &'a [u8],
+    data_len: usize,
+    pos: usize,
+    cur_byte: u8,
+    bits_left: u32,
+    hit_marker: bool,
+}
+
+impl<'a> EntropyReader<'a> {
+    #[total]
+    fn new(data: &'a [u8], pos: usize) -> EntropyReader<'a> {
+        EntropyReader {
+            data,
+            data_len: data.len(),
+            pos,
+            cur_byte: 0,
+            bits_left: 0,
+            hit_marker: false,
+        }
+    }
+
+    #[total]
+    fn read_bit(&mut self) -> Result<u32, DecodeError> {
+        if self.bits_left == 0 {
+            if self.hit_marker || self.pos >= self.data.len() {
+                self.cur_byte = 0;
+                self.bits_left = 8;
+            } else {
+                let b = self.data[self.pos];
+                if b == 0xff {
+                    if self.data.len() - self.pos >= 2 && self.data[self.pos + 1] == 0x00 {
+                        self.pos += 2;
+                        self.cur_byte = 0xff;
+                        self.bits_left = 8;
+                    } else {
+                        self.hit_marker = true;
+                        self.cur_byte = 0;
+                        self.bits_left = 8;
+                    }
+                } else {
+                    self.pos += 1;
+                    self.cur_byte = b;
+                    self.bits_left = 8;
+                }
+            }
+        }
+        self.bits_left -= 1;
+        let sh = self.bits_left & 7;
+        let bit = ((self.cur_byte >> sh) & 1) as u32;
+        Ok(bit)
+    }
+
+    #[total]
+    fn read_bits(&mut self, n: u32) -> Result<i32, DecodeError> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if n > 16 {
+            return Err(DecodeError::CorruptData);
+        }
+        let mut val: i32 = 0;
+        let mut i: u32 = 0;
+        'er_bits: while i < n {
+            let bit = if self.read_bit()? == 1 { 1_i32 } else { 0_i32 };
+            val = (val << 1) | bit;
+            i += 1;
+        }
+        Ok(val)
+    }
+
+    #[total]
+    fn reset_after_restart(&mut self) {
+        self.cur_byte = 0;
+        self.bits_left = 0;
+        self.hit_marker = false;
+        'er_rst: while self.pos < self.data.len()
+            && self.pos < self.data_len
+            && self.data.len() - self.pos >= 2
+            && self.data_len - self.pos >= 2
+        {
+            if self.data[self.pos] == 0xff {
+                let next = self.data[self.pos + 1];
+                if next == 0xff {
+                    self.pos += 1;
+                } else if next >= 0xd0 && next <= 0xd7 {
+                    self.pos += 2;
+                    return;
+                } else {
+                    return;
+                }
+            } else {
+                self.pos += 1;
+            }
+        }
+    }
+
+    #[total]
+    fn finish_scan(&mut self) -> usize {
+        if self.hit_marker {
+            self.pos
+        } else {
+            // Advance past trailing fill bits to the next 0xFF marker.
+            'er_fin: while self.pos < self.data.len() && self.pos < self.data_len {
+                if self.data[self.pos] == 0xff {
+                    if self.pos + 1 < self.data.len()
+                        && self.pos + 1 < self.data_len
+                        && self.data[self.pos + 1] == 0x00
+                    {
+                        self.pos += 2;
+                    } else {
+                        return self.pos;
+                    }
+                } else {
+                    self.pos += 1;
+                }
+            }
+            self.pos
+        }
+    }
+}
+
+#[total]
+fn read_u16_be(data: &[u8], off: usize) -> Result<u16, DecodeError> {
+    if off > data.len() || data.len() - off < 2 {
+        return Err(DecodeError::CorruptData);
+    }
+    Ok(((data[off] as u16) << 8) | (data[off + 1] as u16))
+}
+
+#[total]
+fn extend_sign(val: i32, bits: u32) -> i32 {
+    if bits == 0 || bits > 16 {
+        return 0;
+    }
+    let span: i64 = 1_i64 << bits;
+    let half: i64 = span >> 1;
+    let v = val as i64;
+    if v < half {
+        let out = v.saturating_sub(span - 1);
+        if out < (i32::MIN as i64) {
+            i32::MIN
+        } else if out > (i32::MAX as i64) {
+            i32::MAX
+        } else {
+            out as i32
+        }
+    } else {
+        val
+    }
+}
+
+#[total]
+fn clamp_i16(v: i32) -> i16 {
+    if v < -32768 {
+        -32768
+    } else if v > 32767 {
+        32767
+    } else {
+        v as i16
+    }
+}
+
+#[total]
+fn clamp_u8(v: i64) -> u8 {
+    if v < 0 {
+        0
+    } else if v > 255 {
+        255
+    } else {
+        v as u8
+    }
+}
+
+#[total]
+fn add_i16_sat(a: i16, b: i32) -> i16 {
+    clamp_i16((a as i32).saturating_add(b))
+}
+
+#[total]
+fn decode_baseline_block(
+    er: &mut EntropyReader<'_>,
+    dc_huff: &JpegHuff,
+    ac_huff: &JpegHuff,
+    dc_pred: &mut i32,
+    coeffs: &mut [i16],
+    base: usize,
+) -> Result<(), DecodeError> {
+    if base > coeffs.len() || coeffs.len() - base < 64 {
+        return Err(DecodeError::CorruptData);
+    }
+    let s = dc_huff.decode(er)? as u32;
+    if s > 11 {
+        return Err(DecodeError::CorruptData);
+    }
+    let diff = if s == 0 {
+        0
+    } else {
+        extend_sign(er.read_bits(s)?, s)
+    };
+    *dc_pred = (*dc_pred).saturating_add(diff);
+    coeffs[base] = clamp_i16(*dc_pred);
+
+    let mut k: usize = 1;
+    'base_ac: while k < 64 {
+        let rs = ac_huff.decode(er)?;
+        if rs == 0 {
+            break;
+        }
+        let r = (rs >> 4) as usize;
+        let ac_s = (rs & 0x0f) as u32;
+        if ac_s == 0 {
+            if r == 15 {
+                k += 16;
+                continue;
+            }
+            break;
+        }
+        if ac_s > 11 {
+            return Err(DecodeError::CorruptData);
+        }
+        k += r;
+        if k >= 64 {
+            return Err(DecodeError::CorruptData);
+        }
+        let val = extend_sign(er.read_bits(ac_s)?, ac_s);
+        let zi = ZIGZAG[k] as usize;
+        if zi < 64 {
+            coeffs[base + zi] = clamp_i16(val);
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
+#[total]
+fn decode_ac_first(
+    er: &mut EntropyReader<'_>,
+    ac_huff: &JpegHuff,
+    ss: usize,
+    se: usize,
+    al: u32,
+    eob_run: &mut usize,
+    coeffs: &mut [i16],
+    base: usize,
+) -> Result<(), DecodeError> {
+    if base > coeffs.len() || coeffs.len() - base < 64 || al > 13 {
+        return Err(DecodeError::CorruptData);
+    }
+    if *eob_run > 0 {
+        *eob_run -= 1;
+        return Ok(());
+    }
+    let mut k = ss;
+    'ac_first: while k <= se && k < 64 {
+        let rs = ac_huff.decode(er)?;
+        let r = (rs >> 4) as usize;
+        let s = (rs & 0x0f) as u32;
+        if s == 0 {
+            if r == 15 {
+                k = match k.checked_add(16) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+            } else {
+                let extra_i = er.read_bits(r as u32)?;
+                if extra_i < 0 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let run = match ((1_usize) << (r as u32)).checked_add(extra_i as usize) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                *eob_run = if run > 0 { run - 1 } else { 0 };
+                break;
+            }
+        } else {
+            if s > 11 {
+                return Err(DecodeError::CorruptData);
+            }
+            k = match k.checked_add(r) {
+                Some(v) => v,
+                None => return Err(DecodeError::CorruptData),
+            };
+            if k > se || k >= 64 {
+                return Err(DecodeError::CorruptData);
+            }
+            let val = extend_sign(er.read_bits(s)?, s);
+            let shifted = val.saturating_mul(1_i32 << al);
+            let zi = ZIGZAG[k] as usize;
+            if zi < 64 {
+                coeffs[base + zi] = clamp_i16(shifted);
+            }
+            k += 1;
+        }
+    }
+    Ok(())
+}
+
+#[total]
+fn decode_ac_refine(
+    er: &mut EntropyReader<'_>,
+    ac_huff: &JpegHuff,
+    ss: usize,
+    se: usize,
+    al: u32,
+    eob_run: &mut usize,
+    coeffs: &mut [i16],
+    base: usize,
+) -> Result<(), DecodeError> {
+    if base > coeffs.len() || coeffs.len() - base < 64 || al > 13 {
+        return Err(DecodeError::CorruptData);
+    }
+    let p1: i32 = 1_i32 << al;
+    let m1: i32 = 0_i32.wrapping_sub(p1);
+    let mut k = ss;
+
+    if *eob_run == 0 {
+        'ac_ref_outer: while k <= se && k < 64 {
+            let rs = ac_huff.decode(er)?;
+            let r = (rs >> 4) as usize;
+            let s = rs & 0x0f;
+            let mut has_new = false;
+            let mut new_val: i16 = 0;
+            let mut skip_zeros: usize = 0;
+
+            if s == 1 {
+                let sign = er.read_bit()?;
+                new_val = if sign == 1 { clamp_i16(p1) } else { clamp_i16(m1) };
+                has_new = true;
+                skip_zeros = r;
+            } else if s == 0 {
+                if r == 15 {
+                    skip_zeros = 16;
+                } else {
+                    let extra_i = er.read_bits(r as u32)?;
+                    if extra_i < 0 {
+                        return Err(DecodeError::CorruptData);
+                    }
+                    *eob_run = match ((1_usize) << (r as u32)).checked_add(extra_i as usize) {
+                        Some(v) => v,
+                        None => return Err(DecodeError::CorruptData),
+                    };
+                    break;
+                }
+            } else {
+                return Err(DecodeError::CorruptData);
+            }
+
+            let k_start = k;
+            'ac_ref_inner: while k <= se && k < 64 {
+                let zi = ZIGZAG[k] as usize;
+                if zi >= 64 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let idx = base + zi;
+                let c = coeffs[idx];
+                if c != 0 {
+                    let bit = er.read_bit()?;
+                    let mag = if c > 0 { c as i32 } else { (c as i32).saturating_neg() };
+                    if bit == 1 && (mag & p1) == 0 {
+                        coeffs[idx] = if c > 0 {
+                            add_i16_sat(c, p1)
+                        } else {
+                            add_i16_sat(c, m1)
+                        };
+                    }
+                    k += 1;
+                } else if skip_zeros == 0 {
+                    if has_new {
+                        coeffs[idx] = new_val;
+                    }
+                    k += 1;
+                    break;
+                } else {
+                    skip_zeros -= 1;
+                    if !has_new && skip_zeros == 0 {
+                        k += 1;
+                        break;
+                    }
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    if *eob_run > 0 {
+        'ac_ref_eob: while k <= se && k < 64 {
+            let zi = ZIGZAG[k] as usize;
+            if zi >= 64 {
+                return Err(DecodeError::CorruptData);
+            }
+            let idx = base + zi;
+            let c = coeffs[idx];
+            if c != 0 {
+                let bit = er.read_bit()?;
+                let mag = if c > 0 { c as i32 } else { (c as i32).saturating_neg() };
+                if bit == 1 && (mag & p1) == 0 {
+                    coeffs[idx] = if c > 0 {
+                        add_i16_sat(c, p1)
+                    } else {
+                        add_i16_sat(c, m1)
+                    };
+                }
+            }
+            k += 1;
+        }
+        *eob_run -= 1;
+    }
+    Ok(())
+}
+
+#[total]
+fn idct_block(coeffs: &[i16], base: usize, quant: &[i32; 64], out: &mut [u8], out_base: usize) {
+    if base > coeffs.len() || coeffs.len() - base < 64 {
+        return;
+    }
+    if out_base > out.len() || out.len() - out_base < 64 {
+        return;
+    }
+    let mut tmp = [0_i64; 64];
+    let mut y: usize = 0;
+    'idct_y: while y < 8 {
+        let row_off = y * 8;
+        let mut x: usize = 0;
+        'idct_x: while x < 8 {
+            let mut sum: i64 = 0;
+            let mut u: usize = 0;
+            'idct_u: while u < 8 {
+                let c = (coeffs[base + row_off + u] as i64).saturating_mul(quant[row_off + u] as i64);
+                sum = sum.saturating_add(c.saturating_mul(IDCT_W[u * 8 + x]));
+                u += 1;
+            }
+            tmp[row_off + x] = (sum.saturating_add(1024)) >> 11;
+            x += 1;
+        }
+        y += 1;
+    }
+
+    let mut oy: usize = 0;
+    'idct_oy: while oy < 8 {
+        let mut ox: usize = 0;
+        'idct_ox: while ox < 8 {
+            let mut sum: i64 = 0;
+            let mut v: usize = 0;
+            'idct_v: while v < 8 {
+                sum = sum.saturating_add(tmp[v * 8 + ox].saturating_mul(IDCT_W[v * 8 + oy]));
+                v += 1;
+            }
+            let sample = ((sum.saturating_add(16384)) >> 15).saturating_add(128);
+            out[out_base + oy * 8 + ox] = clamp_u8(sample);
+            ox += 1;
+        }
+        oy += 1;
+    }
+}
+
+#[total]
+fn decode_scan(
+    bytes: &[u8],
+    scan_start: usize,
+    is_progressive: bool,
+    comps: &[Component],
+    max_h: usize,
+    max_v: usize,
+    mcus_x: usize,
+    mcus_y: usize,
+    restart_interval: usize,
+    dc_huffs: &[JpegHuff; 4],
+    ac_huffs: &[JpegHuff; 4],
+    scan_comp_idx: &[usize; 4],
+    scan_dc_id: &[usize; 4],
+    scan_ac_id: &[usize; 4],
+    ns: usize,
+    ss: usize,
+    se: usize,
+    ah: u32,
+    al: u32,
+    coeffs: &mut [i16],
+) -> Result<usize, DecodeError> {
+    if ns == 0 || ns > 4 || se >= 64 || ss > se || al > 13 {
+        return Err(DecodeError::CorruptData);
+    }
+    let mut er = EntropyReader::new(bytes, scan_start);
+    let mut dc_pred = [0_i32; 4];
+    let mut eob_run: usize = 0;
+    let mut mcus_until_rst = restart_interval;
+
+    if ns == 1 {
+        let ci = scan_comp_idx[0];
+        if ci >= comps.len() || ci >= 4 {
+            return Err(DecodeError::CorruptData);
+        }
+        let comp = comps[ci];
+        let bw = match comp.comp_w.checked_add(7) {
+            Some(v) => v / 8,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let bh = match comp.comp_h.checked_add(7) {
+            Some(v) => v / 8,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let total_units = match bw.checked_mul(bh) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let mut units_done: usize = 0;
+        let dc_id = scan_dc_id[0];
+        let ac_id = scan_ac_id[0];
+        if dc_id >= 4 || ac_id >= 4 {
+            return Err(DecodeError::CorruptData);
+        }
+
+        let mut by: usize = 0;
+        'scan_by: while by < bh {
+            let mut bx: usize = 0;
+            'scan_bx: while bx < bw {
+                let row_idx = match by.checked_mul(comp.blocks_x) {
+                    Some(v) => match v.checked_add(bx) {
+                        Some(w) => w,
+                        None => return Err(DecodeError::CorruptData),
+                    },
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let b_off = match row_idx.checked_mul(64) {
+                    Some(v) => match comp.coeff_offset.checked_add(v) {
+                        Some(w) => w,
+                        None => return Err(DecodeError::CorruptData),
+                    },
+                    None => return Err(DecodeError::CorruptData),
+                };
+
+                if !is_progressive {
+                    decode_baseline_block(
+                        &mut er,
+                        &dc_huffs[dc_id],
+                        &ac_huffs[ac_id],
+                        &mut dc_pred[ci],
+                        coeffs,
+                        b_off,
+                    )?;
+                } else if ss == 0 && se == 0 {
+                    if b_off >= coeffs.len() {
+                        return Err(DecodeError::CorruptData);
+                    }
+                    if ah == 0 {
+                        let s = dc_huffs[dc_id].decode(&mut er)? as u32;
+                        if s > 11 {
+                            return Err(DecodeError::CorruptData);
+                        }
+                        let diff = if s == 0 {
+                            0
+                        } else {
+                            extend_sign(er.read_bits(s)?, s)
+                        };
+                        dc_pred[ci] = dc_pred[ci].saturating_add(diff);
+                        let val = dc_pred[ci].saturating_mul(1_i32 << al);
+                        coeffs[b_off] = clamp_i16(val);
+                    } else {
+                        let bit = er.read_bit()?;
+                        if bit == 1 {
+                            coeffs[b_off] = coeffs[b_off] | clamp_i16(1_i32 << al);
+                        }
+                    }
+                } else if ah == 0 {
+                    decode_ac_first(&mut er, &ac_huffs[ac_id], ss, se, al, &mut eob_run, coeffs, b_off)?;
+                } else {
+                    decode_ac_refine(&mut er, &ac_huffs[ac_id], ss, se, al, &mut eob_run, coeffs, b_off)?;
+                }
+
+                units_done = units_done.saturating_add(1);
+                if restart_interval > 0 && units_done < total_units {
+                    if mcus_until_rst > 0 {
+                        mcus_until_rst -= 1;
+                    }
+                    if mcus_until_rst == 0 {
+                        er.reset_after_restart();
+                        dc_pred = [0_i32; 4];
+                        eob_run = 0;
+                        mcus_until_rst = restart_interval;
+                    }
+                }
+                bx += 1;
+            }
+            by += 1;
+        }
+    } else {
+        if is_progressive && (ss != 0 || se != 0) {
+            return Err(DecodeError::UnsupportedFormat);
+        }
+        let total_mcus = match mcus_x.checked_mul(mcus_y) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let mut mcus_done: usize = 0;
+        let _ = (max_h, max_v);
+
+        let mut my: usize = 0;
+        'scan_my: while my < mcus_y {
+            let mut mx: usize = 0;
+            'scan_mx: while mx < mcus_x {
+                let mut si: usize = 0;
+                'scan_si: while si < ns {
+                    let ci = scan_comp_idx[si];
+                    let dc_id = scan_dc_id[si];
+                    let ac_id = scan_ac_id[si];
+                    if ci >= comps.len() || ci >= 4 || dc_id >= 4 || ac_id >= 4 {
+                        return Err(DecodeError::CorruptData);
+                    }
+                    let comp = comps[ci];
+                    let mut vy: usize = 0;
+                    'scan_vy: while vy < comp.v_samp {
+                        let mut hx: usize = 0;
+                        'scan_hx: while hx < comp.h_samp {
+                            let bx = match mx.checked_mul(comp.h_samp).and_then(|v| v.checked_add(hx)) {
+                                Some(v) => v,
+                                None => return Err(DecodeError::CorruptData),
+                            };
+                            let by = match my.checked_mul(comp.v_samp).and_then(|v| v.checked_add(vy)) {
+                                Some(v) => v,
+                                None => return Err(DecodeError::CorruptData),
+                            };
+                            let b_off = match by.checked_mul(comp.blocks_x) {
+                                Some(v) => match v.checked_add(bx) {
+                                    Some(w) => match w.checked_mul(64) {
+                                        Some(o) => match comp.coeff_offset.checked_add(o) {
+                                            Some(z) => z,
+                                            None => return Err(DecodeError::CorruptData),
+                                        },
+                                        None => return Err(DecodeError::CorruptData),
+                                    },
+                                    None => return Err(DecodeError::CorruptData),
+                                },
+                                None => return Err(DecodeError::CorruptData),
+                            };
+                            if !is_progressive {
+                                decode_baseline_block(
+                                    &mut er,
+                                    &dc_huffs[dc_id],
+                                    &ac_huffs[ac_id],
+                                    &mut dc_pred[ci],
+                                    coeffs,
+                                    b_off,
+                                )?;
+                            } else if b_off < coeffs.len() {
+                                if ah == 0 {
+                                    let s = dc_huffs[dc_id].decode(&mut er)? as u32;
+                                    if s > 11 {
+                                        return Err(DecodeError::CorruptData);
+                                    }
+                                    let diff = if s == 0 {
+                                        0
+                                    } else {
+                                        extend_sign(er.read_bits(s)?, s)
+                                    };
+                                    dc_pred[ci] = dc_pred[ci].saturating_add(diff);
+                                    coeffs[b_off] = clamp_i16(dc_pred[ci].saturating_mul(1_i32 << al));
+                                } else {
+                                    let bit = er.read_bit()?;
+                                    if bit == 1 {
+                                        coeffs[b_off] = coeffs[b_off] | clamp_i16(1_i32 << al);
+                                    }
+                                }
+                            } else {
+                                return Err(DecodeError::CorruptData);
+                            }
+                            hx += 1;
+                        }
+                        vy += 1;
+                    }
+                    si += 1;
+                }
+
+                mcus_done = mcus_done.saturating_add(1);
+                if restart_interval > 0 && mcus_done < total_mcus {
+                    if mcus_until_rst > 0 {
+                        mcus_until_rst -= 1;
+                    }
+                    if mcus_until_rst == 0 {
+                        er.reset_after_restart();
+                        dc_pred = [0_i32; 4];
+                        mcus_until_rst = restart_interval;
+                    }
+                }
+                mx += 1;
+            }
+            my += 1;
+        }
+    }
+
+    Ok(er.finish_scan())
+}
+
+/// Decodes a Baseline (SOF0) or Progressive (SOF2) JPEG into RGBA8 pixels (`a = 255`).
+pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
+    ensures valid { (img : _) → result ≡ Ok img → specs.valid_image img }
+{
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+        return Err(DecodeError::InvalidFormat);
+    }
+
+    let mut quants = [[0_i32; 64]; 4];
+    let mut quant_valid = [false; 4];
+    let mut dc_huffs = [
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+    ];
+    let mut ac_huffs = [
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+        JpegHuff::empty(),
+    ];
+
+    let mut width: usize = 0;
+    let mut height: usize = 0;
+    let mut is_progressive = false;
+    let mut saw_sof = false;
+    let mut restart_interval: usize = 0;
+    let mut max_h: usize = 1;
+    let mut max_v: usize = 1;
+    let mut mcus_x: usize = 0;
+    let mut mcus_y: usize = 0;
+    let mut comps: Vec<Component> = Vec::new();
+    let mut coeffs: Vec<i16> = Vec::new();
+    let mut saw_scan = false;
+
+    let mut pos: usize = 2;
+    'jpg_markers: while pos < bytes.len() {
+        if bytes[pos] != 0xff {
+            return Err(DecodeError::CorruptData);
+        }
+        let pos_start = pos;
+        'jpg_ff: while pos < bytes.len() && bytes[pos] == 0xff {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let marker = bytes[pos];
+        pos += 1;
+
+        if marker == 0xd9 {
+            // EOI
+            break;
+        } else if marker == 0x00 || marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
+            continue;
+        }
+
+        let seg_len = read_u16_be(bytes, pos)? as usize;
+        if seg_len < 2 || bytes.len() - pos < seg_len {
+            return Err(DecodeError::CorruptData);
+        }
+        let seg_start = pos + 2;
+        let seg_end = pos + seg_len;
+        let payload_len = seg_len - 2;
+
+        if marker == 0xdb {
+            // DQT
+            let mut p = seg_start;
+            'jpg_dqt: while p < seg_end {
+                let pq_tq = bytes[p];
+                p += 1;
+                let p_after1 = p;
+                let pq = pq_tq >> 4;
+                let tq = (pq_tq & 0x0f) as usize;
+                if tq >= 4 || pq > 1 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let qbytes: usize = if pq == 0 { 64 } else { 128 };
+                if seg_end - p < qbytes {
+                    return Err(DecodeError::CorruptData);
+                }
+                let mut i: usize = 0;
+                'jpg_dqt_i: while i < 64 {
+                    if p >= seg_end {
+                        return Err(DecodeError::CorruptData);
+                    }
+                    let qv = if pq == 0 {
+                        let v = bytes[p] as i32;
+                        p += 1;
+                        v
+                    } else {
+                        if seg_end - p < 2 {
+                            return Err(DecodeError::CorruptData);
+                        }
+                        let v = read_u16_be(bytes, p)? as i32;
+                        p += 2;
+                        v
+                    };
+                    let zi = ZIGZAG[i] as usize;
+                    if zi < 64 {
+                        quants[tq][zi] = qv;
+                    }
+                    i += 1;
+                }
+                quant_valid[tq] = true;
+            }
+            pos = seg_end;
+        } else if marker == 0xc4 {
+            // DHT
+            let mut p = seg_start;
+            'jpg_dht: while p < seg_end {
+                if seg_end - p < 17 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let tc_th = bytes[p];
+                p += 1;
+                let p_after1 = p;
+                let tc = tc_th >> 4;
+                let th = (tc_th & 0x0f) as usize;
+                if tc > 1 || th >= 4 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let mut counts = [0_u16; 17];
+                let mut total: usize = 0;
+                let mut b: usize = 1;
+                'jpg_dht_b: while b <= 16 {
+                    if p >= seg_end {
+                        return Err(DecodeError::CorruptData);
+                    }
+                    let c = bytes[p] as usize;
+                    p += 1;
+                    counts[b] = c as u16;
+                    total = total.saturating_add(c);
+                    b += 1;
+                }
+                if total > 256 || p > seg_end || seg_end - p < total {
+                    return Err(DecodeError::CorruptData);
+                }
+                let mut syms: Vec<u8> = Vec::with_capacity(total);
+                syms.extend_from_slice(&bytes[p..(p + total)]);
+                p += total;
+                let table = JpegHuff {
+                    valid: true,
+                    counts,
+                    symbols: syms,
+                };
+                if tc == 0 {
+                    dc_huffs[th] = table;
+                } else {
+                    ac_huffs[th] = table;
+                }
+            }
+            pos = seg_end;
+        } else if marker == 0xdd {
+            // DRI
+            if payload_len != 2 {
+                return Err(DecodeError::CorruptData);
+            }
+            restart_interval = read_u16_be(bytes, seg_start)? as usize;
+            pos = seg_end;
+        } else if marker == 0xc0 || marker == 0xc2 {
+            // SOF0 (baseline) / SOF2 (progressive)
+            if saw_sof || payload_len < 6 {
+                return Err(DecodeError::CorruptData);
+            }
+            is_progressive = marker == 0xc2;
+            let prec = bytes[seg_start];
+            height = read_u16_be(bytes, seg_start + 1)? as usize;
+            width = read_u16_be(bytes, seg_start + 3)? as usize;
+            let nf = bytes[seg_start + 5] as usize;
+            if prec != 8 || (nf != 1 && nf != 3) {
+                return Err(DecodeError::UnsupportedFormat);
+            }
+            if width == 0 || height == 0 {
+                return Err(DecodeError::CorruptData);
+            }
+            if payload_len != 6 + nf * 3 {
+                return Err(DecodeError::CorruptData);
+            }
+            max_h = 1;
+            max_v = 1;
+            let mut tmp_ids = [0_u8; 4];
+            let mut tmp_h = [1_usize; 4];
+            let mut tmp_v = [1_usize; 4];
+            let mut tmp_tq = [0_usize; 4];
+            let mut i: usize = 0;
+            'jpg_sof1: while i < nf {
+                let off = seg_start + 6 + i * 3;
+                let id = bytes[off];
+                let hv = bytes[off + 1];
+                let hs = (hv >> 4) as usize;
+                let vs = (hv & 0x0f) as usize;
+                let tq = bytes[off + 2] as usize;
+                if hs < 1 || hs > 4 || vs < 1 || vs > 4 || tq >= 4 {
+                    return Err(DecodeError::UnsupportedFormat);
+                }
+                if hs > max_h {
+                    max_h = hs;
+                }
+                if vs > max_v {
+                    max_v = vs;
+                }
+                tmp_ids[i] = id;
+                tmp_h[i] = hs;
+                tmp_v[i] = vs;
+                tmp_tq[i] = tq;
+                i += 1;
+            }
+
+            if max_h == 0 || max_v == 0 || max_h > 4 || max_v > 4 {
+                return Err(DecodeError::CorruptData);
+            }
+            let mcu_w = max_h * 8;
+            let mcu_h = max_v * 8;
+            mcus_x = (width + mcu_w - 1) / mcu_w;
+            mcus_y = (height + mcu_h - 1) / mcu_h;
+
+            let mut total_coeffs: usize = 0;
+            i = 0;
+            'jpg_sof2: while i < nf {
+                let blocks_x = match mcus_x.checked_mul(tmp_h[i]) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let blocks_y = match mcus_y.checked_mul(tmp_v[i]) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let comp_w = match width.checked_mul(tmp_h[i]) {
+                    Some(v) => match v.checked_add(max_h - 1) {
+                        Some(w) => w / max_h,
+                        None => return Err(DecodeError::CorruptData),
+                    },
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let comp_h = match height.checked_mul(tmp_v[i]) {
+                    Some(v) => match v.checked_add(max_v - 1) {
+                        Some(w) => w / max_v,
+                        None => return Err(DecodeError::CorruptData),
+                    },
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let nblocks = match blocks_x.checked_mul(blocks_y) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let ncoeffs = match nblocks.checked_mul(64) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                let next_total = match total_coeffs.checked_add(ncoeffs) {
+                    Some(v) => v,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                comps.push(Component {
+                    id: tmp_ids[i],
+                    h_samp: tmp_h[i],
+                    v_samp: tmp_v[i],
+                    tq: tmp_tq[i],
+                    blocks_x,
+                    blocks_y,
+                    comp_w,
+                    comp_h,
+                    coeff_offset: total_coeffs,
+                });
+                total_coeffs = next_total;
+                i += 1;
+            }
+            // In one piece, since the system is asked about each piece by itself.
+            room.take(total_coeffs * COEFFICIENT_BYTES + width * height * 4)?;
+            coeffs.reserve(total_coeffs);
+            coeffs.resize(total_coeffs, 0);
+            saw_sof = true;
+            pos = seg_end;
+        } else if marker == 0xc1 || (marker >= 0xc3 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) {
+            return Err(DecodeError::UnsupportedFormat);
+        } else if marker == 0xda {
+            // SOS
+            if !saw_sof || payload_len < 4 {
+                return Err(DecodeError::CorruptData);
+            }
+            let ns = bytes[seg_start] as usize;
+            if ns == 0 || ns > comps.len() || ns > 4 || payload_len != 1 + ns * 2 + 3 {
+                return Err(DecodeError::CorruptData);
+            }
+            let mut scan_comp_idx = [0_usize; 4];
+            let mut scan_dc_id = [0_usize; 4];
+            let mut scan_ac_id = [0_usize; 4];
+            let mut i: usize = 0;
+            'jpg_sos_i: while i < ns {
+                let cs = bytes[seg_start + 1 + i * 2];
+                let td_ta = bytes[seg_start + 2 + i * 2];
+                let td = (td_ta >> 4) as usize;
+                let ta = (td_ta & 0x0f) as usize;
+                if td >= 4 || ta >= 4 {
+                    return Err(DecodeError::CorruptData);
+                }
+                let mut found: Option<usize> = None;
+                let mut ci: usize = 0;
+                'jpg_sos_ci: while ci < comps.len() {
+                    if comps[ci].id == cs {
+                        found = Some(ci);
+                        break;
+                    }
+                    ci += 1;
+                }
+                scan_comp_idx[i] = match found {
+                    Some(idx) => idx,
+                    None => return Err(DecodeError::CorruptData),
+                };
+                scan_dc_id[i] = td;
+                scan_ac_id[i] = ta;
+                i += 1;
+            }
+            let ss = bytes[seg_start + 1 + ns * 2] as usize;
+            let se = bytes[seg_start + 2 + ns * 2] as usize;
+            let ah_al = bytes[seg_start + 3 + ns * 2];
+            let ah = (ah_al >> 4) as u32;
+            let al = (ah_al & 0x0f) as u32;
+            if !is_progressive && (ss != 0 || se != 63 || ah != 0 || al != 0) {
+                return Err(DecodeError::CorruptData);
+            }
+            saw_scan = true;
+            let next_pos = decode_scan(
+                bytes,
+                seg_end,
+                is_progressive,
+                comps.as_slice(),
+                max_h,
+                max_v,
+                mcus_x,
+                mcus_y,
+                restart_interval,
+                &dc_huffs,
+                &ac_huffs,
+                &scan_comp_idx,
+                &scan_dc_id,
+                &scan_ac_id,
+                ns,
+                ss,
+                se,
+                ah,
+                al,
+                coeffs.as_mut_slice(),
+            )?;
+            if next_pos < seg_end || next_pos > bytes.len() {
+                return Err(DecodeError::CorruptData);
+            }
+            pos = next_pos;
+        } else {
+            // Skip APPn, COM, and unknown metadata markers.
+            pos = seg_end;
+        }
+    }
+
+    if !saw_sof || !saw_scan {
+        return Err(DecodeError::CorruptData);
+    }
+
+    // Check required quantization tables exist.
+    let mut ci: usize = 0;
+    'jpg_qchk: while ci < comps.len() {
+        let tq = comps[ci].tq;
+        if tq >= 4 || !quant_valid[tq] {
+            return Err(DecodeError::CorruptData);
+        }
+        ci += 1;
+    }
+
+    if max_h == 0 || max_v == 0 || max_h > 4 || max_v > 4 {
+        return Err(DecodeError::CorruptData);
+    }
+
+    // Run 8x8 integer IDCT per component into planar u8 buffers.
+    let mut planes: Vec<Vec<u8>> = Vec::with_capacity(comps.len());
+    let mut plane_strides: Vec<usize> = Vec::with_capacity(comps.len());
+    ci = 0;
+    'jpg_idct_ci: while ci < comps.len() {
+        let comp = comps[ci];
+        if comp.tq >= 4 {
+            return Err(DecodeError::CorruptData);
+        }
+        let pw = match comp.blocks_x.checked_mul(8) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let ph = match comp.blocks_y.checked_mul(8) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let plen = match pw.checked_mul(ph) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        let mut plane: Vec<u8> = Vec::with_capacity(plen);
+        plane.resize(plen, 0);
+        let mut blk = [0_u8; 64];
+        let mut by: usize = 0;
+        'jpg_idct_by: while by < comp.blocks_y {
+            let mut bx: usize = 0;
+            'jpg_idct_bx: while bx < comp.blocks_x {
+                let b_idx_opt = by.checked_mul(comp.blocks_x).and_then(|r| r.checked_add(bx));
+                let b_off_opt = b_idx_opt
+                    .and_then(|idx| idx.checked_mul(64))
+                    .and_then(|o| comp.coeff_offset.checked_add(o));
+                if let Some(b_off) = b_off_opt {
+                    idct_block(coeffs.as_slice(), b_off, &quants[comp.tq], &mut blk, 0);
+                }
+                let mut py: usize = 0;
+                'jpg_idct_py: while py < 8 {
+                    let dst_row_opt = (by.checked_mul(8).and_then(|r| r.checked_add(py)))
+                        .and_then(|y0| y0.checked_mul(pw))
+                        .and_then(|r| r.checked_add(bx.saturating_mul(8)));
+                    if let Some(dst_row) = dst_row_opt {
+                        let mut px: usize = 0;
+                        'jpg_idct_px: while px < 8 {
+                            if let Some(dst_idx) = dst_row.checked_add(px) {
+                                if dst_idx < plane.len() {
+                                    plane[dst_idx] = blk[py * 8 + px];
+                                }
+                            }
+                            px += 1;
+                        }
+                    }
+                    py += 1;
+                }
+                bx += 1;
+            }
+            by += 1;
+        }
+        planes.push(plane);
+        plane_strides.push(pw);
+        ci += 1;
+    }
+
+    if planes.len() != comps.len() || plane_strides.len() != comps.len() {
+        return Err(DecodeError::CorruptData);
+    }
+
+    let pixel_count = match width.checked_mul(height) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let out_bytes = match pixel_count.checked_mul(4) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let mut pixels: Vec<u8> = Vec::with_capacity(out_bytes);
+
+    let mut y: usize = 0;
+    'jpg_y: while y < height {
+        let mut x: usize = 0;
+        'jpg_x: while x < width {
+            let (r, g, b) = if comps.len() == 1 && planes.len() >= 1 && plane_strides.len() >= 1 {
+                let idx_opt = y.checked_mul(plane_strides[0]).and_then(|r0| r0.checked_add(x));
+                let luma = match idx_opt {
+                    Some(idx) if idx < planes[0].len() => planes[0][idx],
+                    _ => 0,
+                };
+                (luma, luma, luma)
+            } else if comps.len() >= 3 && planes.len() >= 3 && plane_strides.len() >= 3 {
+                let c0 = comps[0];
+                let c1 = comps[1];
+                let c2 = comps[2];
+                let sx0 = (x.saturating_mul(c0.h_samp)) / max_h;
+                let sy0 = (y.saturating_mul(c0.v_samp)) / max_v;
+                let sx1 = (x.saturating_mul(c1.h_samp)) / max_h;
+                let sy1 = (y.saturating_mul(c1.v_samp)) / max_v;
+                let sx2 = (x.saturating_mul(c2.h_samp)) / max_h;
+                let sy2 = (y.saturating_mul(c2.v_samp)) / max_v;
+                let y_val = match sy0.checked_mul(plane_strides[0]).and_then(|r0| r0.checked_add(sx0)) {
+                    Some(idx) if idx < planes[0].len() => planes[0][idx] as i64,
+                    _ => 0,
+                };
+                let cb_val = match sy1.checked_mul(plane_strides[1]).and_then(|r0| r0.checked_add(sx1)) {
+                    Some(idx) if idx < planes[1].len() => planes[1][idx] as i64,
+                    _ => 128,
+                };
+                let cr_val = match sy2.checked_mul(plane_strides[2]).and_then(|r0| r0.checked_add(sx2)) {
+                    Some(idx) if idx < planes[2].len() => planes[2][idx] as i64,
+                    _ => 128,
+                };
+                let cb = cb_val - 128;
+                let cr = cr_val - 128;
+                let r_c = clamp_u8(y_val + ((91881 * cr + 32768) >> 16));
+                let g_c = clamp_u8(y_val - ((22554 * cb + 46802 * cr + 32768) >> 16));
+                let b_c = clamp_u8(y_val + ((116130 * cb + 32768) >> 16));
+                (r_c, g_c, b_c)
+            } else {
+                return Err(DecodeError::CorruptData);
+            };
+            pixels.push(r);
+            pixels.push(g);
+            pixels.push(b);
+            pixels.push(255);
+            x += 1;
+        }
+        y += 1;
+    }
+
+    room.give(coeffs.len() * COEFFICIENT_BYTES);
+    Ok(Image {
+        width,
+        height,
+        pixels,
+    })
+}

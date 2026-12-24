@@ -1,0 +1,124 @@
+//! From brightness and two differences of colour, as films store them, to red, green and blue.
+
+use crate::{Format, Frames};
+use raisedot::{Picture, Rgb};
+
+/// From this height on films use the colours of BT.709, and below it those of BT.601. The format has no word for it.
+const HIGH_DEFINITION: u16 = 720;
+
+/// What each part counts for, in 256ths. Green loses the last two.
+#[derive(Clone, Copy)]
+struct Weights {
+    brightness: i32,
+    red: i32,
+    blue: i32,
+    green_red: i32,
+    green_blue: i32,
+}
+
+impl Weights {
+    fn of(format: Format) -> Weights {
+        let weights = |brightness: i32, red: i32, blue: i32, green_red: i32, green_blue: i32| {
+            Weights { brightness, red, blue, green_red, green_blue }
+        };
+        match (format.height >= HIGH_DEFINITION, format.is_full_range) {
+            (true, true) => weights(256, 403, 475, 120, 48),
+            (true, false) => weights(298, 459, 541, 136, 55),
+            (false, true) => weights(256, 359, 454, 183, 88),
+            (false, false) => weights(298, 409, 516, 208, 100),
+        }
+    }
+}
+
+impl Frames {
+    /// The last whole frame, made smaller by a whole number: each pixel is the mean of a square with this side. Before the
+    /// first frame its colour means nothing.
+    pub fn picture(&self, side: u16) -> Picture {
+        let format = self.format();
+        let side = side.max(1);
+        let (width, height) = ((format.width / side).max(1), (format.height / side).max(1));
+        let planes = Planes::of(format, self.whole());
+        let weights = Weights::of(format);
+        let black = if format.is_full_range { 0 } else { 16 };
+
+        let mut picture = Picture::new(width, height, Rgb::BLACK);
+        for y in 0..height {
+            for x in 0..width {
+                let [brightness, blue, red] = planes.mean(x as usize * side as usize, y as usize * side as usize, side as usize);
+                let light = brightness.wrapping_sub(black).wrapping_mul(weights.brightness);
+                let (blue, red) = (blue.wrapping_sub(128), red.wrapping_sub(128));
+                let green = red.wrapping_mul(weights.green_red).wrapping_add(blue.wrapping_mul(weights.green_blue));
+                picture.put(x as i32, y as i32, Rgb::new(
+                    stored(light.wrapping_add(red.wrapping_mul(weights.red))),
+                    stored(light.wrapping_sub(green)),
+                    stored(light.wrapping_add(blue.wrapping_mul(weights.blue))),
+                ));
+            }
+        }
+        picture
+    }
+}
+
+fn stored(in_256ths: i32) -> u8 {
+    (in_256ths.wrapping_add(128) >> 8).clamp(0, 255) as u8
+}
+
+#[derive(Drop)]
+struct Planes<'a> {
+    brightness: Plane<'a>,
+    blue: Plane<'a>,
+    red: Plane<'a>,
+    is_halved: bool,
+}
+
+impl<'a> Planes<'a> {
+    fn of(format: Format, bytes: &'a [u8]) -> Planes<'a> {
+        let (width, height) = format.colour_size();
+        let (brightness, colours) = split(bytes, format.width as usize * format.height as usize);
+        let (blue, red) = split(colours, width as usize * height as usize);
+        Planes {
+            brightness: Plane { bytes: brightness, width: format.width as usize },
+            blue: Plane { bytes: blue, width: width as usize },
+            red: Plane { bytes: red, width: width as usize },
+            is_halved: format.is_halved,
+        }
+    }
+
+    fn mean(&self, left: usize, top: usize, side: usize) -> [i32; 3] {
+        let (colour_left, colour_top, colour_side) =
+            if self.is_halved { (left / 2, top / 2, side.div_ceil(2)) } else { (left, top, side) };
+        [
+            self.brightness.mean(left, top, side),
+            self.blue.mean(colour_left, colour_top, colour_side),
+            self.red.mean(colour_left, colour_top, colour_side),
+        ]
+    }
+}
+
+#[derive(Drop)]
+struct Plane<'a> {
+    bytes: &'a [u8],
+    width: usize,
+}
+
+impl Plane<'_> {
+    /// Of a square, as far as it lies in the plane.
+    fn mean(&self, left: usize, top: usize, side: usize) -> i32 {
+        let (mut sum, mut count) = (0u64, 0u64);
+        let end = left.saturating_add(side).min(self.width);
+        for row in top..top.saturating_add(side) {
+            let start = row.saturating_mul(self.width);
+            if let Some(part) = self.bytes.get(start.saturating_add(left)..start.saturating_add(end)) {
+                for &value in part {
+                    sum = sum.wrapping_add(value as u64);
+                }
+                count = count.wrapping_add(part.len() as u64);
+            }
+        }
+        if count == 0 { 0 } else { (sum / count).min(255) as i32 }
+    }
+}
+
+fn split(bytes: &[u8], at: usize) -> (&[u8], &[u8]) {
+    bytes.split_at(at.min(bytes.len()))
+}

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "mesh_io",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//room",
+        "//third_party/ratshade/img_dec",
+        "@rattle//library/std",
+    ],
+)

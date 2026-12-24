@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_binary(
+    name = "turnabout",
+    const_eval = True,
+    o3 = True,
+    # The standard library's contract refuses the call that turns off a terminal's line editing. The readers in
+    # third_party came without their proofs. Every other crate below builds with proofs too.
+    proved = False,
+    deps = [
+        "//keys",
+        "//photo",
+        "//plain",
+        "//room",
+        "//third_party/ratshade/img_dec",
+        "//third_party/ratshade/mesh_io",
+        "//y4m",
+        "@raisedot//:raisedot",
+        "@raisedot//pixels",
+        "@raisedot//solid",
+        "@rattle//library/std",
+    ],
+)

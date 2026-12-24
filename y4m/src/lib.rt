@@ -1,0 +1,30 @@
+//! Films as YUV4MPEG2, the plainest form that `ffmpeg` writes: a line about the film, and then for each frame a line and its
+//! pixels. The bytes come from outside, so no number in them is trusted.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod colours;
+mod format;
+mod frames;
+
+#[cfg(test)]
+mod tests;
+
+pub use format::{Format, Refusal};
+pub use frames::{Broken, Frames};
+
+/// A line that is longer than this is none.
+const LONGEST_LINE: usize = 4096;
+
+/// Where the first line of `bytes` ends.
+fn line_end(bytes: &[u8]) -> Option<usize>
+    ensures { (end : ℕ) → result ≡ Some end → end < length bytes.now }
+{
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            return Some(i);
+        }
+    }
+    None
+}

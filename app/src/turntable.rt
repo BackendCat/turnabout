@@ -1,0 +1,137 @@
+//! A model on a turntable: it turns by itself until a hand takes it.
+
+use crate::look::Look;
+use crate::stage::Scene;
+use keys::Event;
+use raisedot::{Canvas, Frame, Picture};
+use solid::{Behind, Camera, Model, render};
+use std::time::Duration;
+
+/// Radians a second.
+const OWN_SPEED: f32 = 0.7;
+/// Radians for a drag by one column. A row is about twice as high as a column is wide.
+const DRAG: f32 = 0.045;
+/// Radians for an arrow key.
+const NUDGE: f32 = 0.12;
+const STEEPEST: f32 = 1.5;
+/// How much of a push is left after one second.
+const COASTING: f32 = 0.12;
+/// Radians a second below which a push has ended.
+const STANDSTILL: f32 = 0.02;
+/// The time in which a hand moves before it lets go, in seconds.
+const THROW: f32 = 0.033;
+
+pub struct Turntable {
+    name: String,
+    model: Model,
+    camera: Camera,
+    is_turning: bool,
+    /// Radians a second, from the last drag.
+    push: f32,
+    /// Where the mouse holds the model.
+    held_at: Option<(u16, u16)>,
+}
+
+impl Turntable {
+    fn is_moving(&self) -> bool {
+        self.is_turning || self.push != 0.0
+    }
+
+    pub fn new(name: String, model: Model) -> Turntable {
+        Turntable { name, model, camera: Camera::START, is_turning: true, push: 0.0, held_at: None }
+    }
+
+    fn nudge(&mut self, yaw: f32, pitch: f32) {
+        self.camera.yaw += yaw;
+        self.camera.pitch = (self.camera.pitch + pitch).clamp(-STEEPEST, STEEPEST);
+    }
+
+    fn zoom(&mut self, factor: f32) {
+        self.camera.zoom = (self.camera.zoom * factor).clamp(0.2, 12.0);
+    }
+}
+
+impl Scene for Turntable {
+    fn title(&self) -> (&str, String) {
+        (&self.name, format!("{} faces", self.model.faces().len()))
+    }
+
+    fn hints(&self) -> &'static [(&'static str, &'static str)] {
+        &[("drag", "turn"), ("wheel", "zoom"), ("space", "stop"), ("r", "reset")]
+    }
+
+    fn advance(&mut self, seconds: f32) -> bool {
+        if self.held_at.is_some() {
+            return false;
+        }
+
+        let own = if self.is_turning { OWN_SPEED } else { 0.0 };
+        self.camera.yaw += (own + self.push) * seconds;
+        self.push *= COASTING.powf(seconds);
+        if self.push.abs() < STANDSTILL {
+            self.push = 0.0;
+        }
+        self.is_moving()
+    }
+
+    fn next_change(&self) -> Option<Duration> {
+        if self.held_at.is_none() && self.is_moving() { Some(Duration::ZERO) } else { None }
+    }
+
+    fn take(&mut self, event: Event) -> bool {
+        match event {
+            Event::Key(b' ') => {
+                self.is_turning = !self.is_turning;
+                self.push = 0.0;
+            }
+            Event::Key(b'r') => self.camera = Camera::START,
+            Event::Key(b'+') | Event::Key(b'=') | Event::WheelUp => self.zoom(1.1),
+            Event::Key(b'-') | Event::WheelDown => self.zoom(1.0 / 1.1),
+            Event::Left => self.nudge(-NUDGE, 0.0),
+            Event::Right => self.nudge(NUDGE, 0.0),
+            Event::Up => self.nudge(0.0, -NUDGE),
+            Event::Down => self.nudge(0.0, NUDGE),
+            Event::Press(column, row) => {
+                self.held_at = Some((column, row));
+                self.push = 0.0;
+                return false;
+            }
+            Event::Drag(column, row) => {
+                if let Some((from_column, from_row)) = self.held_at {
+                    let across = (column as f32 - from_column as f32) * DRAG;
+                    self.nudge(across, (row as f32 - from_row as f32) * 2.0 * DRAG);
+                    self.push = (across / THROW).clamp(-6.0, 6.0);
+                }
+                self.held_at = Some((column, row));
+            }
+            Event::Release => {
+                self.held_at = None;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+        // Dots and letters would show the faint light of the room as noise.
+        let behind = if look == Look::Blocks { Behind::Room } else { Behind::Nothing };
+        let view = render(&self.model, self.camera, 2 * columns, 4 * rows, behind);
+        if look != Look::Lines {
+            return look.cells(&view.picture);
+        }
+
+        let mut canvas = Canvas::new(columns, rows);
+        for (start, end) in view.lines(&self.model, self.camera) {
+            canvas.line(start, end);
+        }
+        let mut frame = Frame::new(columns, rows);
+        frame.draw(&canvas, None);
+        frame.tint(&view.picture);
+        frame
+    }
+
+    fn picture(&mut self, width: u16, height: u16, _columns: u16, _rows: u16) -> Picture {
+        render(&self.model, self.camera, width, height, Behind::Room).into_picture()
+    }
+}

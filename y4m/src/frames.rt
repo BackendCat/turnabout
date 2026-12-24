@@ -1,0 +1,62 @@
+//! Puts frames together from pieces of any size.
+
+use crate::{Format, LONGEST_LINE, line_end};
+use std::mem::swap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Broken;
+
+/// Holds the last whole frame and the one that is coming. A frame that nobody asks for costs no more than its bytes.
+#[derive(Drop)]
+pub struct Frames {
+    format: Format,
+    /// The line before a frame, as far as it has come. `None` once it is whole.
+    line: Option<Vec<u8>>,
+    coming: Vec<u8>,
+    whole: Vec<u8>,
+}
+
+impl Frames {
+    pub fn new(format: Format) -> Frames {
+        Frames { format, line: Some(Vec::new()), coming: Vec::new(), whole: Vec::new() }
+    }
+
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// Takes some of the bytes, at least one if there is one, and never more than up to the end of a frame. Says how many, and
+    /// whether that made a frame whole.
+    pub fn take(&mut self, bytes: &[u8]) -> Result<(usize, bool), Broken>
+        ensures { (used : ℕ) → (is_whole : Bool) → result ≡ Ok (used, is_whole) → used ≤ length bytes.now }
+    {
+        if let Some(line) = &mut self.line {
+            let end = line_end(bytes);
+            line.extend_from_slice(&bytes[..end.unwrap_or(bytes.len())]);
+            if line.len() > LONGEST_LINE || end.is_some() && !line.starts_with(b"FRAME") {
+                return Err(Broken);
+            }
+            let Some(end) = end else {
+                return Ok((bytes.len(), false));
+            };
+            self.line = None;
+            return Ok((end + 1, false));
+        }
+
+        let size = self.format.frame_bytes();
+        let used = size.saturating_sub(self.coming.len()).min(bytes.len());
+        self.coming.extend_from_slice(&bytes[..used]);
+        if self.coming.len() < size {
+            return Ok((used, false));
+        }
+        swap(&mut self.coming, &mut self.whole);
+        self.coming.clear();
+        self.line = Some(Vec::new());
+        Ok((used, true))
+    }
+
+    /// The bytes of the last whole frame. None before the first.
+    pub(crate) fn whole(&self) -> &[u8] {
+        &self.whole
+    }
+}

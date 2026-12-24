@@ -1,0 +1,54 @@
+use raisedot::{ASCII_RAMP, Frame, Picture};
+
+/// The ways to draw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Two colours in each cell.
+    Blocks,
+    /// Dots of one colour in each cell: the brighter, the more dots.
+    Dots,
+    /// A letter of one colour in each cell.
+    Ascii,
+    /// A model's outline and sharp edges, drawn with dots.
+    Lines,
+    /// True pixels, in terminals that know kitty's images.
+    Pixels,
+}
+
+pub const LOOKS: [(&str, Look); 5] = [
+    ("blocks", Look::Blocks),
+    ("dots", Look::Dots),
+    ("ascii", Look::Ascii),
+    ("lines", Look::Lines),
+    ("pixels", Look::Pixels),
+];
+
+impl Look {
+    pub fn named(name: &str) -> Option<Look> {
+        LOOKS.iter().find(|look| look.0 == name).map(|look| look.1)
+    }
+
+    pub fn name(self) -> &'static str {
+        LOOKS.iter().find(|look| look.1 == self).map_or("", |look| look.0)
+    }
+
+    pub fn next(self) -> Look {
+        match self {
+            Look::Blocks => Look::Dots,
+            Look::Dots => Look::Ascii,
+            Look::Ascii => Look::Lines,
+            Look::Lines => Look::Pixels,
+            Look::Pixels => Look::Blocks,
+        }
+    }
+
+    /// The cells for a picture with two by four pixels for each. Lines need a model, and pixels need no cells: a picture with
+    /// these looks is shown with dots.
+    pub fn cells(self, picture: &Picture) -> Frame {
+        match self {
+            Look::Blocks => Frame::blocks(picture),
+            Look::Ascii => Frame::ascii(picture, ASCII_RAMP),
+            Look::Dots | Look::Lines | Look::Pixels => Frame::dots(picture),
+        }
+    }
+}

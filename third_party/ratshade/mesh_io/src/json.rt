@@ -1,0 +1,699 @@
+//! Bounded iterative zero-copy JSON parser for glTF 2.0 descriptors.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use core::str::{self, FromStr};
+
+use crate::types::{ParseError, Vec3, Vec4, eq_bytes, f64_to_finite_f32};
+
+const MAX_JSON_DEPTH: usize = 64;
+const MAX_JSON_NODES: usize = 262_144;
+
+#[derive(Clone, Copy, Drop)]
+pub enum JsonVal {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(usize, usize),
+    Arr(usize, usize),
+    Obj(usize, usize),
+}
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct ObjEntry {
+    pub k_start: usize,
+    pub k_end: usize,
+    pub val: usize,
+}
+
+#[derive(Drop)]
+pub struct JsonDoc<'a> {
+    pub src: &'a [u8],
+    pub nodes: Vec<JsonVal>,
+    pub arr_elems: Vec<usize>,
+    pub(crate) obj_entries: Vec<ObjEntry>,
+    pub root: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+enum FrameKind {
+    Arr,
+    Obj,
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Frame {
+    kind: FrameKind,
+    start: usize,
+    key_start: usize,
+    key_end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+enum State {
+    ExpectVal,
+    ExpectArrNextOrEnd,
+    ExpectObjKeyOrEnd,
+    ExpectObjKey,
+    ExpectObjColon,
+    ExpectObjNextOrEnd,
+    Done,
+}
+
+fn is_ws(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\n' || b == b'\r'
+}
+
+fn is_hex(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
+}
+
+fn hex_val(b: u8) -> Option<u32> {
+    if b >= b'0' && b <= b'9' {
+        Some((b - b'0') as u32)
+    } else if b >= b'a' && b <= b'f' {
+        Some((b - b'a' + 10) as u32)
+    } else if b >= b'A' && b <= b'F' {
+        Some((b - b'A' + 10) as u32)
+    } else {
+        None
+    }
+}
+
+fn parse_hex4(b0: u8, b1: u8, b2: u8, b3: u8) -> Option<u32> {
+    let h0 = hex_val(b0)?;
+    let h1 = hex_val(b1)?;
+    let h2 = hex_val(b2)?;
+    let h3 = hex_val(b3)?;
+    Some((h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
+}
+
+fn skip_ws(src: &[u8], pos: &mut usize) {
+    while *pos < src.len() && is_ws(src[*pos]) {
+        *pos += 1;
+    }
+}
+
+fn parse_string(src: &[u8], pos: &mut usize) -> Result<(usize, usize), ParseError> {
+    if *pos >= src.len() || src[*pos] != b'"' {
+        return Err(ParseError::InvalidHeader);
+    }
+    *pos += 1;
+    let start = *pos;
+    while *pos < src.len() {
+        let b = src[*pos];
+        if b == b'"' {
+            let end = *pos;
+            *pos += 1;
+            return Ok((start, end));
+        } else if b == b'\\' {
+            *pos += 1;
+            if *pos >= src.len() {
+                return Err(ParseError::InvalidHeader);
+            }
+            let esc = src[*pos];
+            *pos += 1;
+            if esc == b'u' {
+                if src.len() - *pos < 4 {
+                    return Err(ParseError::InvalidHeader);
+                }
+                if !is_hex(src[*pos])
+                    || !is_hex(src[*pos + 1])
+                    || !is_hex(src[*pos + 2])
+                    || !is_hex(src[*pos + 3])
+                {
+                    return Err(ParseError::InvalidHeader);
+                }
+                *pos += 4;
+            } else if esc != b'"'
+                && esc != b'\\'
+                && esc != b'/'
+                && esc != b'b'
+                && esc != b'f'
+                && esc != b'n'
+                && esc != b'r'
+                && esc != b't'
+            {
+                return Err(ParseError::InvalidHeader);
+            }
+        } else if b < 0x20 {
+            return Err(ParseError::InvalidHeader);
+        } else {
+            *pos += 1;
+        }
+    }
+    Err(ParseError::InvalidHeader)
+}
+
+fn parse_number(src: &[u8], pos: &mut usize) -> Result<f64, ParseError> {
+    let start = *pos;
+    if *pos < src.len() && src[*pos] == b'-' {
+        *pos += 1;
+    }
+    if *pos >= src.len() {
+        return Err(ParseError::InvalidHeader);
+    }
+    if src[*pos] == b'0' {
+        *pos += 1;
+    } else if src[*pos] >= b'1' && src[*pos] <= b'9' {
+        while *pos < src.len() && src[*pos] >= b'0' && src[*pos] <= b'9' {
+            *pos += 1;
+        }
+    } else {
+        return Err(ParseError::InvalidHeader);
+    }
+    if *pos < src.len() && src[*pos] == b'.' {
+        *pos += 1;
+        if *pos >= src.len() || src[*pos] < b'0' || src[*pos] > b'9' {
+            return Err(ParseError::InvalidHeader);
+        }
+        while *pos < src.len() && src[*pos] >= b'0' && src[*pos] <= b'9' {
+            *pos += 1;
+        }
+    }
+    if *pos < src.len() && (src[*pos] == b'e' || src[*pos] == b'E') {
+        *pos += 1;
+        if *pos < src.len() && (src[*pos] == b'+' || src[*pos] == b'-') {
+            *pos += 1;
+        }
+        if *pos >= src.len() || src[*pos] < b'0' || src[*pos] > b'9' {
+            return Err(ParseError::InvalidHeader);
+        }
+        while *pos < src.len() && src[*pos] >= b'0' && src[*pos] <= b'9' {
+            *pos += 1;
+        }
+    }
+    if start > *pos || *pos > src.len() {
+        return Err(ParseError::InvalidHeader);
+    }
+    let slice = &src[start..*pos];
+    let text = match str::from_utf8(slice) {
+        Ok(s) => s,
+        Err(_) => return Err(ParseError::InvalidHeader),
+    };
+    let val = match f64::from_str(text) {
+        Ok(v) => v,
+        Err(_) => return Err(ParseError::InvalidHeader),
+    };
+    if val.is_finite() {
+        Ok(val)
+    } else {
+        Err(ParseError::InvalidHeader)
+    }
+}
+
+fn match_lit(src: &[u8], pos: &mut usize, lit: &[u8]) -> bool {
+    if *pos > src.len() || src.len() - *pos < lit.len() {
+        return false;
+    }
+    let slice = &src[*pos..(*pos + lit.len())];
+    if eq_bytes(slice, lit) {
+        *pos += lit.len();
+        true
+    } else {
+        false
+    }
+}
+
+fn push_node(nodes: &mut Vec<JsonVal>, val: JsonVal) -> Result<usize, ParseError> {
+    if nodes.len() >= MAX_JSON_NODES {
+        return Err(ParseError::InvalidHeader);
+    }
+    let id = nodes.len();
+    nodes.push(val);
+    Ok(id)
+}
+
+fn attach_value(
+    val_id: usize,
+    frames: &mut Vec<Frame>,
+    pending_arr: &mut Vec<usize>,
+    pending_obj: &mut Vec<ObjEntry>,
+    root: &mut usize,
+) -> State {
+    if frames.len() == 0 {
+        *root = val_id;
+        State::Done
+    } else {
+        let top_idx = frames.len() - 1;
+        let top = frames[top_idx];
+        match top.kind {
+            FrameKind::Arr => {
+                pending_arr.push(val_id);
+                State::ExpectArrNextOrEnd
+            }
+            FrameKind::Obj => {
+                pending_obj.push(ObjEntry {
+                    k_start: top.key_start,
+                    k_end: top.key_end,
+                    val: val_id,
+                });
+                State::ExpectObjNextOrEnd
+            }
+        }
+    }
+}
+
+fn close_container(
+    expected_kind: FrameKind,
+    nodes: &mut Vec<JsonVal>,
+    arr_elems: &mut Vec<usize>,
+    obj_entries: &mut Vec<ObjEntry>,
+    frames: &mut Vec<Frame>,
+    pending_arr: &mut Vec<usize>,
+    pending_obj: &mut Vec<ObjEntry>,
+    root: &mut usize,
+) -> Result<State, ParseError> {
+    let frame = match frames.pop() {
+        Some(f) => f,
+        None => return Err(ParseError::InvalidHeader),
+    };
+    if frame.kind != expected_kind {
+        return Err(ParseError::InvalidHeader);
+    }
+    let node_id = match expected_kind {
+        FrameKind::Arr => {
+            if frame.start > pending_arr.len() {
+                return Err(ParseError::InvalidHeader);
+            }
+            let out_start = arr_elems.len();
+            let count = pending_arr.len() - frame.start;
+            let mut i = frame.start;
+            while i < pending_arr.len() {
+                arr_elems.push(pending_arr[i]);
+                i += 1;
+            }
+            pending_arr.truncate(frame.start);
+            push_node(nodes, JsonVal::Arr(out_start, count))?
+        }
+        FrameKind::Obj => {
+            if frame.start > pending_obj.len() {
+                return Err(ParseError::InvalidHeader);
+            }
+            let out_start = obj_entries.len();
+            let count = pending_obj.len() - frame.start;
+            let mut i = frame.start;
+            while i < pending_obj.len() {
+                obj_entries.push(pending_obj[i]);
+                i += 1;
+            }
+            pending_obj.truncate(frame.start);
+            push_node(nodes, JsonVal::Obj(out_start, count))?
+        }
+    };
+    Ok(attach_value(node_id, frames, pending_arr, pending_obj, root))
+}
+
+pub fn parse_json<'a>(src: &'a [u8]) -> Result<JsonDoc<'a>, ParseError> {
+    let mut nodes: Vec<JsonVal> = Vec::new();
+    let mut arr_elems: Vec<usize> = Vec::new();
+    let mut obj_entries: Vec<ObjEntry> = Vec::new();
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut pending_arr: Vec<usize> = Vec::new();
+    let mut pending_obj: Vec<ObjEntry> = Vec::new();
+    let mut root: usize = 0;
+
+    let mut pos: usize = 0;
+    let mut state = State::ExpectVal;
+
+    while state != State::Done {
+        skip_ws(src, &mut pos);
+        if pos >= src.len() {
+            return Err(ParseError::InvalidHeader);
+        }
+        let b = src[pos];
+        match state {
+            State::ExpectVal => {
+                if b == b'{' {
+                    if frames.len() >= MAX_JSON_DEPTH {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    pos += 1;
+                    frames.push(Frame {
+                        kind: FrameKind::Obj,
+                        start: pending_obj.len(),
+                        key_start: 0,
+                        key_end: 0,
+                    });
+                    state = State::ExpectObjKeyOrEnd;
+                } else if b == b'[' {
+                    if frames.len() >= MAX_JSON_DEPTH {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    pos += 1;
+                    frames.push(Frame {
+                        kind: FrameKind::Arr,
+                        start: pending_arr.len(),
+                        key_start: 0,
+                        key_end: 0,
+                    });
+                    skip_ws(src, &mut pos);
+                    if pos < src.len() && src[pos] == b']' {
+                        pos += 1;
+                        state = close_container(
+                            FrameKind::Arr,
+                            &mut nodes,
+                            &mut arr_elems,
+                            &mut obj_entries,
+                            &mut frames,
+                            &mut pending_arr,
+                            &mut pending_obj,
+                            &mut root,
+                        )?;
+                    } else {
+                        state = State::ExpectVal;
+                    }
+                } else if b == b'"' {
+                    let (ks, ke) = parse_string(src, &mut pos)?;
+                    let id = push_node(&mut nodes, JsonVal::Str(ks, ke))?;
+                    state = attach_value(id, &mut frames, &mut pending_arr, &mut pending_obj, &mut root);
+                } else if b == b't' {
+                    if !match_lit(src, &mut pos, b"true") {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    let id = push_node(&mut nodes, JsonVal::Bool(true))?;
+                    state = attach_value(id, &mut frames, &mut pending_arr, &mut pending_obj, &mut root);
+                } else if b == b'f' {
+                    if !match_lit(src, &mut pos, b"false") {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    let id = push_node(&mut nodes, JsonVal::Bool(false))?;
+                    state = attach_value(id, &mut frames, &mut pending_arr, &mut pending_obj, &mut root);
+                } else if b == b'n' {
+                    if !match_lit(src, &mut pos, b"null") {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    let id = push_node(&mut nodes, JsonVal::Null)?;
+                    state = attach_value(id, &mut frames, &mut pending_arr, &mut pending_obj, &mut root);
+                } else if b == b'-' || (b >= b'0' && b <= b'9') {
+                    let num = parse_number(src, &mut pos)?;
+                    let id = push_node(&mut nodes, JsonVal::Num(num))?;
+                    state = attach_value(id, &mut frames, &mut pending_arr, &mut pending_obj, &mut root);
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::ExpectArrNextOrEnd => {
+                if b == b',' {
+                    pos += 1;
+                    state = State::ExpectVal;
+                } else if b == b']' {
+                    pos += 1;
+                    state = close_container(
+                        FrameKind::Arr,
+                        &mut nodes,
+                        &mut arr_elems,
+                        &mut obj_entries,
+                        &mut frames,
+                        &mut pending_arr,
+                        &mut pending_obj,
+                        &mut root,
+                    )?;
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::ExpectObjKeyOrEnd => {
+                if b == b'}' {
+                    pos += 1;
+                    state = close_container(
+                        FrameKind::Obj,
+                        &mut nodes,
+                        &mut arr_elems,
+                        &mut obj_entries,
+                        &mut frames,
+                        &mut pending_arr,
+                        &mut pending_obj,
+                        &mut root,
+                    )?;
+                } else if b == b'"' {
+                    let (ks, ke) = parse_string(src, &mut pos)?;
+                    if frames.len() == 0 {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    let top_idx = frames.len() - 1;
+                    frames[top_idx].key_start = ks;
+                    frames[top_idx].key_end = ke;
+                    state = State::ExpectObjColon;
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::ExpectObjKey => {
+                if b == b'"' {
+                    let (ks, ke) = parse_string(src, &mut pos)?;
+                    if frames.len() == 0 {
+                        return Err(ParseError::InvalidHeader);
+                    }
+                    let top_idx = frames.len() - 1;
+                    frames[top_idx].key_start = ks;
+                    frames[top_idx].key_end = ke;
+                    state = State::ExpectObjColon;
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::ExpectObjColon => {
+                if b == b':' {
+                    pos += 1;
+                    state = State::ExpectVal;
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::ExpectObjNextOrEnd => {
+                if b == b',' {
+                    pos += 1;
+                    state = State::ExpectObjKey;
+                } else if b == b'}' {
+                    pos += 1;
+                    state = close_container(
+                        FrameKind::Obj,
+                        &mut nodes,
+                        &mut arr_elems,
+                        &mut obj_entries,
+                        &mut frames,
+                        &mut pending_arr,
+                        &mut pending_obj,
+                        &mut root,
+                    )?;
+                } else {
+                    return Err(ParseError::InvalidHeader);
+                }
+            }
+            State::Done => break,
+        }
+    }
+
+    skip_ws(src, &mut pos);
+    if pos != src.len() || nodes.len() == 0 {
+        return Err(ParseError::InvalidHeader);
+    }
+
+    Ok(JsonDoc {
+        src,
+        nodes,
+        arr_elems,
+        obj_entries,
+        root,
+    })
+}
+
+impl<'a> JsonDoc<'a> {
+    pub fn val(&self, id: usize) -> Option<JsonVal> {
+        if id < self.nodes.len() {
+            Some(self.nodes[id])
+        } else {
+            None
+        }
+    }
+
+    pub fn obj_get(&self, id: usize, key: &[u8]) -> Option<usize> {
+        match self.val(id) {
+            Some(JsonVal::Obj(start, len)) => {
+                let mut i: usize = 0;
+                while i < len {
+                    let idx = match start.checked_add(i) {
+                        Some(v) => v,
+                        None => return None,
+                    };
+                    if idx < self.obj_entries.len() {
+                        let e = self.obj_entries[idx];
+                        if e.k_start <= e.k_end && e.k_end <= self.src.len() {
+                            if eq_bytes(&self.src[e.k_start..e.k_end], key) {
+                                return Some(e.val);
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub fn arr_len(&self, id: usize) -> usize {
+        match self.val(id) {
+            Some(JsonVal::Arr(_, len)) => len,
+            _ => 0,
+        }
+    }
+
+    pub fn arr_get(&self, id: usize, idx: usize) -> Option<usize> {
+        match self.val(id) {
+            Some(JsonVal::Arr(start, len)) => {
+                if idx < len {
+                    let ei = match start.checked_add(idx) {
+                        Some(v) => v,
+                        None => return None,
+                    };
+                    if ei < self.arr_elems.len() {
+                        Some(self.arr_elems[ei])
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self, id: usize) -> Option<f64> {
+        match self.val(id) {
+            Some(JsonVal::Num(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn as_f32(&self, id: usize) -> Option<f32> {
+        match self.as_f64(id) {
+            Some(n) => f64_to_finite_f32(n),
+            None => None,
+        }
+    }
+
+    pub fn as_usize(&self, id: usize) -> Option<usize> {
+        match self.as_f64(id) {
+            Some(n) => {
+                if n.is_finite() && n >= 0.0 && n <= (u32::MAX as f64) {
+                    let u: u32 = FloatCast::cast(n);
+                    if MaybeNan::<f64>::new(u as f64) == MaybeNan::<f64>::new(n) {
+                        Some(u as usize)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    pub fn as_bool(&self, id: usize) -> Option<bool> {
+        match self.val(id) {
+            Some(JsonVal::Bool(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_str_eq(&self, id: usize, lit: &[u8]) -> bool {
+        match self.val(id) {
+            Some(JsonVal::Str(s, e)) => {
+                if s <= e && e <= self.src.len() {
+                    eq_bytes(&self.src[s..e], lit)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    pub fn as_str_unescaped(&self, id: usize) -> Option<Vec<u8>> {
+        let (s, e) = match self.val(id) {
+            Some(JsonVal::Str(s, e)) if s <= e && e <= self.src.len() => (s, e),
+            _ => return None,
+        };
+        let raw = &self.src[s..e];
+        let mut out: Vec<u8> = Vec::with_capacity(raw.len());
+        let mut i: usize = 0;
+        while i < raw.len() {
+            let b = raw[i];
+            if b == b'\\' {
+                let next = i.checked_add(1)?;
+                if next >= raw.len() {
+                    return None;
+                }
+                let esc = raw[next];
+                if esc == b'"' || esc == b'\\' || esc == b'/' {
+                    out.push(esc);
+                    i = next.checked_add(1)?;
+                } else if esc == b'b' {
+                    out.push(0x08);
+                    i = next.checked_add(1)?;
+                } else if esc == b'f' {
+                    out.push(0x0c);
+                    i = next.checked_add(1)?;
+                } else if esc == b'n' {
+                    out.push(b'\n');
+                    i = next.checked_add(1)?;
+                } else if esc == b'r' {
+                    out.push(b'\r');
+                    i = next.checked_add(1)?;
+                } else if esc == b't' {
+                    out.push(b'\t');
+                    i = next.checked_add(1)?;
+                } else if esc == b'u' {
+                    if raw.len() - next < 5 {
+                        return None;
+                    }
+                    let cp = parse_hex4(raw[next + 1], raw[next + 2], raw[next + 3], raw[next + 4])?;
+                    if cp < 0x80 {
+                        out.push(cp as u8);
+                    } else if cp < 0x800 {
+                        out.push((0xc0 | (cp >> 6)) as u8);
+                        out.push((0x80 | (cp & 0x3f)) as u8);
+                    } else if cp >= 0xd800 && cp <= 0xdfff {
+                        return None;
+                    } else {
+                        out.push((0xe0 | ((cp >> 12) & 0x0f)) as u8);
+                        out.push((0x80 | ((cp >> 6) & 0x3f)) as u8);
+                        out.push((0x80 | (cp & 0x3f)) as u8);
+                    }
+                    i = next.checked_add(5)?;
+                } else {
+                    return None;
+                }
+            } else {
+                out.push(b);
+                i = i.checked_add(1)?;
+            }
+        }
+        Some(out)
+    }
+
+    pub fn as_vec3(&self, id: usize) -> Option<Vec3> {
+        if self.arr_len(id) != 3 {
+            return None;
+        }
+        let x = self.as_f32(self.arr_get(id, 0)?)?;
+        let y = self.as_f32(self.arr_get(id, 1)?)?;
+        let z = self.as_f32(self.arr_get(id, 2)?)?;
+        Some(Vec3 { x, y, z })
+    }
+
+    pub fn as_vec4(&self, id: usize) -> Option<Vec4> {
+        if self.arr_len(id) != 4 {
+            return None;
+        }
+        let x = self.as_f32(self.arr_get(id, 0)?)?;
+        let y = self.as_f32(self.arr_get(id, 1)?)?;
+        let z = self.as_f32(self.arr_get(id, 2)?)?;
+        let w = self.as_f32(self.arr_get(id, 3)?)?;
+        Some(Vec4 { x, y, z, w })
+    }
+}

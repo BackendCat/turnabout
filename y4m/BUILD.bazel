@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_library(
+    name = "y4m",
+    deps = [
+        "@raisedot//:raisedot",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "y4m_test",
+    size = "small",
+    crate = ":y4m",
+)

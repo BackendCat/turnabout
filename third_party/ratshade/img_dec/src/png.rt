@@ -1,0 +1,469 @@
+//! Pure Rattle PNG decoder supporting color types 0/2/3/4/6, bit depths 1/2/4/8/16,
+//! `PLTE` + `tRNS`, and all 5 scanline filter modes (non-interlaced).
+
+use crate::inflate::zlib_decompress;
+use crate::types::{DecodeError, Image};
+use room::Room;
+
+const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+#[total]
+fn read_u32_be(data: &[u8], off: usize) -> Result<u32, DecodeError> {
+    if off > data.len() || data.len() - off < 4 {
+        return Err(DecodeError::CorruptData);
+    }
+    Ok(((data[off] as u32) << 24)
+        | ((data[off + 1] as u32) << 16)
+        | ((data[off + 2] as u32) << 8)
+        | (data[off + 3] as u32))
+}
+
+#[total]
+fn read_u16_be(data: &[u8], off: usize) -> Result<u16, DecodeError> {
+    if off > data.len() || data.len() - off < 2 {
+        return Err(DecodeError::CorruptData);
+    }
+    Ok(((data[off] as u16) << 8) | (data[off + 1] as u16))
+}
+
+#[total]
+fn eq4(data: &[u8], off: usize, tag: [u8; 4]) -> bool {
+    if off > data.len() || data.len() - off < 4 {
+        return false;
+    }
+    data[off] == tag[0] && data[off + 1] == tag[1] && data[off + 2] == tag[2] && data[off + 3] == tag[3]
+}
+
+#[total]
+fn paeth_predictor(a: u8, b: u8, c: u8) -> u8 {
+    let ai = a as i32;
+    let bi = b as i32;
+    let ci = c as i32;
+    let p = ai + bi - ci;
+    let pa = if p >= ai { p - ai } else { ai - p };
+    let pb = if p >= bi { p - bi } else { bi - p };
+    let pc = if p >= ci { p - ci } else { ci - p };
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+#[total]
+fn unfilter_row(filter: u8, src: &[u8], prev: &[u8], dst: &mut [u8], bpp: usize) -> Result<(), DecodeError> {
+    if src.len() != dst.len() || prev.len() != dst.len() {
+        return Err(DecodeError::CorruptData);
+    }
+    let len = dst.len();
+    let mut i: usize = 0;
+    if filter == 0 {
+        'uf0: while i < len {
+            dst[i] = src[i];
+            i += 1;
+        }
+    } else if filter == 1 {
+        'uf1: while i < len {
+            let a = if i >= bpp { dst[i - bpp] } else { 0 };
+            dst[i] = src[i].wrapping_add(a);
+            i += 1;
+        }
+    } else if filter == 2 {
+        'uf2: while i < len {
+            dst[i] = src[i].wrapping_add(prev[i]);
+            i += 1;
+        }
+    } else if filter == 3 {
+        'uf3: while i < len {
+            let a = if i >= bpp { dst[i - bpp] as u32 } else { 0 };
+            let b = prev[i] as u32;
+            dst[i] = src[i].wrapping_add(((a + b) / 2) as u8);
+            i += 1;
+        }
+    } else if filter == 4 {
+        'uf4: while i < len {
+            let a = if i >= bpp { dst[i - bpp] } else { 0 };
+            let b = prev[i];
+            let c = if i >= bpp { prev[i - bpp] } else { 0 };
+            dst[i] = src[i].wrapping_add(paeth_predictor(a, b, c));
+            i += 1;
+        }
+    } else {
+        return Err(DecodeError::CorruptData);
+    }
+    Ok(())
+}
+
+#[total]
+fn sample_subbyte(row: &[u8], x: usize, bit_depth: u8) -> u8 {
+    if bit_depth == 8 {
+        if x < row.len() { row[x] } else { 0 }
+    } else if bit_depth == 4 {
+        let bi = x / 2;
+        if bi < row.len() {
+            let b = row[bi];
+            if (x & 1) == 0 { b >> 4 } else { b & 0x0f }
+        } else {
+            0
+        }
+    } else if bit_depth == 2 {
+        let bi = x / 4;
+        if bi < row.len() {
+            let shift = (3 - (x & 3)) * 2;
+            (row[bi] >> shift) & 0x03
+        } else {
+            0
+        }
+    } else {
+        let bi = x / 8;
+        if bi < row.len() {
+            let shift = 7 - (x & 7);
+            (row[bi] >> shift) & 0x01
+        } else {
+            0
+        }
+    }
+}
+
+#[total]
+fn expand_gray_to_u8(val: u8, bit_depth: u8) -> u8 {
+    if bit_depth == 1 {
+        if val != 0 { 255 } else { 0 }
+    } else if bit_depth == 2 {
+        ((val as u32) & 0x03).wrapping_mul(85) as u8
+    } else if bit_depth == 4 {
+        ((val as u32) & 0x0f).wrapping_mul(17) as u8
+    } else {
+        val
+    }
+}
+
+/// Decodes a non-interlaced PNG byte slice into RGBA8 pixels (row 0 = top).
+pub fn decode_png(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
+    ensures valid { (img : _) → result ≡ Ok img → specs.valid_image img }
+{
+    if bytes.len() < 8 {
+        return Err(DecodeError::InvalidFormat);
+    }
+    let mut s: usize = 0;
+    while s < 8 {
+        if bytes[s] != PNG_SIG[s] {
+            return Err(DecodeError::InvalidFormat);
+        }
+        s += 1;
+    }
+
+    let mut pos: usize = 8;
+    let mut saw_ihdr = false;
+    let mut saw_iend = false;
+    let mut width: usize = 0;
+    let mut height: usize = 0;
+    let mut bit_depth: u8 = 0;
+    let mut color_type: u8 = 0;
+    let mut palette: Vec<u8> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+
+    while pos < bytes.len() {
+        if bytes.len() - pos < 12 {
+            return Err(DecodeError::CorruptData);
+        }
+        let chunk_len = read_u32_be(bytes, pos)? as usize;
+        let type_off = pos + 4;
+        let data_off = pos + 8;
+        if bytes.len() - data_off < chunk_len {
+            return Err(DecodeError::CorruptData);
+        }
+        let crc_off = data_off + chunk_len;
+        if bytes.len() - crc_off < 4 {
+            return Err(DecodeError::CorruptData);
+        }
+        let next_pos = crc_off + 4;
+
+        if !saw_ihdr {
+            if !eq4(bytes, type_off, [b'I', b'H', b'D', b'R']) || chunk_len != 13 {
+                return Err(DecodeError::CorruptData);
+            }
+            width = read_u32_be(bytes, data_off)? as usize;
+            height = read_u32_be(bytes, data_off + 4)? as usize;
+            bit_depth = bytes[data_off + 8];
+            color_type = bytes[data_off + 9];
+            let compression = bytes[data_off + 10];
+            let filter_method = bytes[data_off + 11];
+            let interlace = bytes[data_off + 12];
+            if width == 0 || height == 0 {
+                return Err(DecodeError::CorruptData);
+            }
+            if compression != 0 || filter_method != 0 || interlace != 0 {
+                return Err(DecodeError::UnsupportedFormat);
+            }
+            let valid_bd = match color_type {
+                0 => bit_depth == 1 || bit_depth == 2 || bit_depth == 4 || bit_depth == 8 || bit_depth == 16,
+                2 => bit_depth == 8 || bit_depth == 16,
+                3 => bit_depth == 1 || bit_depth == 2 || bit_depth == 4 || bit_depth == 8,
+                4 => bit_depth == 8 || bit_depth == 16,
+                6 => bit_depth == 8 || bit_depth == 16,
+                _ => false,
+            };
+            if !valid_bd {
+                return Err(DecodeError::UnsupportedFormat);
+            }
+            saw_ihdr = true;
+        } else if eq4(bytes, type_off, [b'P', b'L', b'T', b'E']) {
+            if chunk_len == 0 || chunk_len % 3 != 0 || chunk_len > 768 {
+                return Err(DecodeError::CorruptData);
+            }
+            palette.clear();
+            palette.extend_from_slice(&bytes[data_off..(data_off + chunk_len)]);
+        } else if eq4(bytes, type_off, [b't', b'R', b'N', b'S']) {
+            if chunk_len > 256 {
+                return Err(DecodeError::CorruptData);
+            }
+            trns.clear();
+            trns.extend_from_slice(&bytes[data_off..(data_off + chunk_len)]);
+        } else if eq4(bytes, type_off, [b'I', b'D', b'A', b'T']) {
+            idat.extend_from_slice(&bytes[data_off..(data_off + chunk_len)]);
+        } else if eq4(bytes, type_off, [b'I', b'E', b'N', b'D']) {
+            saw_iend = true;
+            break;
+        }
+        pos = next_pos;
+    }
+
+    if !saw_ihdr || !saw_iend || idat.len() == 0 {
+        return Err(DecodeError::CorruptData);
+    }
+    if color_type == 3 && palette.len() == 0 {
+        return Err(DecodeError::CorruptData);
+    }
+
+    let channels: usize = match color_type {
+        0 => 1,
+        2 => 3,
+        3 => 1,
+        4 => 2,
+        6 => 4,
+        _ => return Err(DecodeError::UnsupportedFormat),
+    };
+    let bpp_bits = match channels.checked_mul(bit_depth as usize) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let filter_bpp = if bpp_bits < 8 { 1 } else { bpp_bits / 8 };
+    let row_bits = match width.checked_mul(bpp_bits) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let row_bytes = match row_bits.checked_add(7) {
+        Some(v) => v / 8,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let stride = match row_bytes.checked_add(1) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let expected_raw = match height.checked_mul(stride) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+
+    let temporary = expected_raw.saturating_add(idat.len());
+    // In one piece, since the system is asked about each piece by itself.
+    room.take(temporary.saturating_add(width.saturating_mul(height).saturating_mul(4)))?;
+    let raw = zlib_decompress(idat.as_slice(), expected_raw)?;
+    if raw.len() != expected_raw {
+        return Err(DecodeError::CorruptData);
+    }
+
+    let pixel_count = match width.checked_mul(height) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+    let out_bytes = match pixel_count.checked_mul(4) {
+        Some(v) => v,
+        None => return Err(DecodeError::CorruptData),
+    };
+
+    let key_gray: Option<u16> = if color_type == 0 && trns.len() >= 2 {
+        Some(read_u16_be(trns.as_slice(), 0)?)
+    } else {
+        None
+    };
+    let key_rgb: Option<(u16, u16, u16)> = if color_type == 2 && trns.len() >= 6 {
+        Some((
+            read_u16_be(trns.as_slice(), 0)?,
+            read_u16_be(trns.as_slice(), 2)?,
+            read_u16_be(trns.as_slice(), 4)?,
+        ))
+    } else {
+        None
+    };
+
+    let mut prev_row: Vec<u8> = Vec::with_capacity(row_bytes);
+    prev_row.resize(row_bytes, 0);
+    let mut cur_row: Vec<u8> = Vec::with_capacity(row_bytes);
+    cur_row.resize(row_bytes, 0);
+    let mut pixels: Vec<u8> = Vec::with_capacity(out_bytes);
+
+    let mut y: usize = 0;
+    while y < height {
+        let row_off = match y.checked_mul(stride) {
+            Some(v) => v,
+            None => return Err(DecodeError::CorruptData),
+        };
+        if row_off >= raw.len() || raw.len() - row_off < stride {
+            return Err(DecodeError::CorruptData);
+        }
+        let filter = raw[row_off];
+        let src_start = row_off + 1;
+        let src_end = src_start + row_bytes;
+        unfilter_row(
+            filter,
+            &raw.as_slice()[src_start..src_end],
+            prev_row.as_slice(),
+            cur_row.as_mut_slice(),
+            filter_bpp,
+        )?;
+
+        let mut x: usize = 0;
+        while x < width {
+            let mut r: u8 = 0;
+            let mut g: u8 = 0;
+            let mut b: u8 = 0;
+            let mut a: u8 = 255;
+
+            if color_type == 0 {
+                if bit_depth == 16 {
+                    if let Some(off) = x.checked_mul(2) {
+                        if off + 1 < cur_row.len() {
+                            let v16 = ((cur_row[off] as u16) << 8) | (cur_row[off + 1] as u16);
+                            let v8 = cur_row[off];
+                            r = v8;
+                            g = v8;
+                            b = v8;
+                            if let Some(kg) = key_gray {
+                                if v16 == kg {
+                                    a = 0;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let s_val = sample_subbyte(cur_row.as_slice(), x, bit_depth);
+                    let v8 = expand_gray_to_u8(s_val, bit_depth);
+                    r = v8;
+                    g = v8;
+                    b = v8;
+                    if let Some(kg) = key_gray {
+                        if (s_val as u16) == kg {
+                            a = 0;
+                        }
+                    }
+                }
+            } else if color_type == 2 {
+                if bit_depth == 16 {
+                    if let Some(off) = x.checked_mul(6) {
+                        if off + 5 < cur_row.len() {
+                            let r16 = ((cur_row[off] as u16) << 8) | (cur_row[off + 1] as u16);
+                            let g16 = ((cur_row[off + 2] as u16) << 8) | (cur_row[off + 3] as u16);
+                            let b16 = ((cur_row[off + 4] as u16) << 8) | (cur_row[off + 5] as u16);
+                            r = cur_row[off];
+                            g = cur_row[off + 2];
+                            b = cur_row[off + 4];
+                            if let Some((kr, kg, kb)) = key_rgb {
+                                if r16 == kr && g16 == kg && b16 == kb {
+                                    a = 0;
+                                }
+                            }
+                        }
+                    }
+                } else if let Some(off) = x.checked_mul(3) {
+                    if off + 2 < cur_row.len() {
+                        r = cur_row[off];
+                        g = cur_row[off + 1];
+                        b = cur_row[off + 2];
+                        if let Some((kr, kg, kb)) = key_rgb {
+                            if (r as u16) == kr && (g as u16) == kg && (b as u16) == kb {
+                                a = 0;
+                            }
+                        }
+                    }
+                }
+            } else if color_type == 3 {
+                let idx = sample_subbyte(cur_row.as_slice(), x, bit_depth) as usize;
+                if let Some(poff) = idx.checked_mul(3) {
+                    if poff + 2 < palette.len() {
+                        r = palette[poff];
+                        g = palette[poff + 1];
+                        b = palette[poff + 2];
+                    } else {
+                        return Err(DecodeError::CorruptData);
+                    }
+                }
+                if idx < trns.len() {
+                    a = trns[idx];
+                }
+            } else if color_type == 4 {
+                if bit_depth == 16 {
+                    if let Some(off) = x.checked_mul(4) {
+                        if off + 3 < cur_row.len() {
+                            r = cur_row[off];
+                            g = cur_row[off];
+                            b = cur_row[off];
+                            a = cur_row[off + 2];
+                        }
+                    }
+                } else if let Some(off) = x.checked_mul(2) {
+                    if off + 1 < cur_row.len() {
+                        r = cur_row[off];
+                        g = cur_row[off];
+                        b = cur_row[off];
+                        a = cur_row[off + 1];
+                    }
+                }
+            } else if color_type == 6 {
+                if bit_depth == 16 {
+                    if let Some(off) = x.checked_mul(8) {
+                        if off + 7 < cur_row.len() {
+                            r = cur_row[off];
+                            g = cur_row[off + 2];
+                            b = cur_row[off + 4];
+                            a = cur_row[off + 6];
+                        }
+                    }
+                } else if let Some(off) = x.checked_mul(4) {
+                    if off + 3 < cur_row.len() {
+                        r = cur_row[off];
+                        g = cur_row[off + 1];
+                        b = cur_row[off + 2];
+                        a = cur_row[off + 3];
+                    }
+                }
+            }
+
+            pixels.push(r);
+            pixels.push(g);
+            pixels.push(b);
+            pixels.push(a);
+            x += 1;
+        }
+
+        let mut cp: usize = 0;
+        while cp < row_bytes {
+            if cp < cur_row.len() && cp < prev_row.len() {
+                prev_row[cp] = cur_row[cp];
+            }
+            cp += 1;
+        }
+        y += 1;
+    }
+
+    room.give(temporary);
+    Ok(Image {
+        width,
+        height,
+        pixels,
+    })
+}

@@ -1,0 +1,118 @@
+//! The first line: `YUV4MPEG2 W1920 H1080 F25:1 Ip A1:1 C420jpeg XCOLORRANGE=LIMITED`.
+
+use crate::{LONGEST_LINE, line_end};
+
+const MAGIC: &[u8] = b"YUV4MPEG2 ";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Format {
+    pub width: u16,
+    pub height: u16,
+    /// So many frames in so many seconds.
+    pub frames: u32,
+    pub seconds: u32,
+    /// Whether the two planes of colour have half as many columns and rows, as in 4:2:0. In 4:4:4 they have all.
+    pub is_halved: bool,
+    /// Whether black is 0 and white 255, and not 16 and 235.
+    pub is_full_range: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// Another kind of file.
+    NotAFilm,
+    /// The line breaks off, or lacks a size.
+    Broken,
+    /// Other than 4:2:0 or 4:4:4, or more than 8 bits.
+    Unsupported,
+}
+
+impl Format {
+    /// Reads the first line, and says how many bytes it takes. `None` if `bytes` stop before its end.
+    pub fn first(bytes: &[u8]) -> Result<Option<(Format, usize)>, Refusal>
+        ensures { (format : _) → (used : ℕ) → result ≡ Ok (Some (format, used)) → used ≤ length bytes.now }
+    {
+        let is_film = if bytes.len() < MAGIC.len() { MAGIC.starts_with(bytes) } else { bytes.starts_with(MAGIC) };
+        if !is_film {
+            return Err(Refusal::NotAFilm);
+        }
+        match line_end(bytes) {
+            Some(end) if end <= LONGEST_LINE => Ok(Some((Format::of_line(&bytes[..end])?, end + 1))),
+            None if bytes.len() <= LONGEST_LINE => Ok(None),
+            _ => Err(Refusal::Broken),
+        }
+    }
+
+    fn of_line(line: &[u8]) -> Result<Format, Refusal> {
+        let mut format =
+            Format { width: 0, height: 0, frames: 25, seconds: 1, is_halved: true, is_full_range: false };
+        for word in line.split(|&byte| byte == b' ') {
+            if let Some((&name, value)) = word.split_first() {
+                format.read(name, value)?;
+            }
+        }
+        if format.width == 0 || format.height == 0 { Err(Refusal::Broken) } else { Ok(format) }
+    }
+
+    fn read(&mut self, name: u8, value: &[u8]) -> Result<(), Refusal> {
+        match name {
+            b'W' => self.width = side(value)?,
+            b'H' => self.height = side(value)?,
+            b'F' => {
+                // 0:0 stands for an unknown speed.
+                if let Some((frames, seconds)) = ratio(value) && frames > 0 && seconds > 0 {
+                    self.frames = frames;
+                    self.seconds = seconds;
+                }
+            }
+            b'C' => {
+                self.is_halved = match value {
+                    b"420" | b"420jpeg" | b"420mpeg2" | b"420paldv" => true,
+                    b"444" => false,
+                    _ => return Err(Refusal::Unsupported),
+                }
+            }
+            b'X' if value == b"COLORRANGE=FULL" => self.is_full_range = true,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The columns and rows of a plane of colour.
+    pub(crate) fn colour_size(self) -> (u16, u16) {
+        if self.is_halved { (self.width.div_ceil(2), self.height.div_ceil(2)) } else { (self.width, self.height) }
+    }
+
+    /// The bytes of one frame: a plane of brightness and two of colour.
+    pub fn frame_bytes(self) -> usize {
+        let (width, height) = self.colour_size();
+        self.width as usize * self.height as usize + 2 * (width as usize * height as usize)
+    }
+}
+
+fn side(digits: &[u8]) -> Result<u16, Refusal> {
+    match number(digits) {
+        Some(side) if 0 < side && side <= u16::MAX as u32 => Ok(side as u16),
+        _ => Err(Refusal::Broken),
+    }
+}
+
+fn ratio(text: &[u8]) -> Option<(u32, u32)> {
+    for i in 0..text.len() {
+        if text[i] == b':' {
+            return Some((number(&text[..i])?, number(&text[i + 1..])?));
+        }
+    }
+    None
+}
+
+fn number(digits: &[u8]) -> Option<u32> {
+    let mut number = 0u32;
+    for &digit in digits {
+        if digit < b'0' || digit > b'9' {
+            return None;
+        }
+        number = number.checked_mul(10)?.checked_add((digit - b'0') as u32)?;
+    }
+    if digits.is_empty() { None } else { Some(number) }
+}

@@ -1,0 +1,553 @@
+//! Core mesh data types, finite-float math helpers, and byte-slice parsing primitives.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use core::str::{self, FromStr};
+use room::TooLarge;
+
+#[derive(Clone, Copy, Drop)]
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Vec2 {
+    pub u: f32,
+    pub v: f32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Vec4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct SceneCamera {
+    pub eye: Vec3,
+    pub target: Vec3,
+    pub up: Vec3,
+    pub fov_y_deg: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum AlphaMode {
+    Opaque,
+    Mask,
+    Blend,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum WrapMode {
+    Repeat,
+    ClampToEdge,
+    MirroredRepeat,
+}
+
+#[derive(Drop)]
+pub struct Texture {
+    pub width: usize,
+    pub height: usize,
+    /// Tightly packed RGBA8 pixel data (`width * height * 4`, row 0 = top).
+    pub pixels: Vec<u8>,
+    pub wrap_s: WrapMode,
+    pub wrap_t: WrapMode,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Material {
+    /// Whether the file names a material here, or only leaves one out.
+    pub is_given: bool,
+    pub base_color_factor: Vec4,
+    pub base_color_tex: Option<usize>,
+    pub metallic_factor: f32,
+    pub roughness_factor: f32,
+    pub metallic_roughness_tex: Option<usize>,
+    pub normal_tex: Option<usize>,
+    pub normal_scale: f32,
+    pub occlusion_tex: Option<usize>,
+    pub occlusion_strength: f32,
+    pub emissive_factor: Vec3,
+    pub emissive_tex: Option<usize>,
+    pub alpha_mode: AlphaMode,
+    pub alpha_cutoff: f32,
+    pub double_sided: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Triangle {
+    pub i0: usize,
+    pub i1: usize,
+    pub i2: usize,
+    pub uv0: Vec2,
+    pub uv1: Vec2,
+    pub uv2: Vec2,
+    pub material_id: usize,
+}
+
+#[derive(Drop)]
+pub struct Mesh {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub tangents: Vec<Vec4>,
+    pub triangles: Vec<Triangle>,
+    pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
+    pub object_names: Vec<String>,
+    pub triangle_objects: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct MeshStats {
+    pub vertex_count: usize,
+    pub triangle_count: usize,
+    pub degenerate_triangles: usize,
+    pub boundary_edges: usize,
+    pub non_manifold_edges: usize,
+    pub bbox_min: Vec3,
+    pub bbox_max: Vec3,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct MeshDiagnostics {
+    pub stats: MeshStats,
+    pub connected_components: usize,
+    pub flipped_winding_edges: usize,
+    pub inverted_normal_triangles: usize,
+    pub has_uvs: bool,
+    pub missing_uv_triangles: usize,
+    pub uv_min: Vec2,
+    pub uv_max: Vec2,
+    pub uv_out_of_unit_box: usize,
+    pub material_count: usize,
+    pub texture_count: usize,
+    pub valid_texture_count: usize,
+    pub missing_texture_refs: usize,
+    pub texture_bytes: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum ParseError {
+    EmptyInput,
+    UnsupportedFormat,
+    InvalidHeader,
+    MalformedData,
+    TooLarge(TooLarge),
+}
+
+impl From<TooLarge> for ParseError {
+    fn from(error: TooLarge) -> ParseError {
+        ParseError::TooLarge(error)
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub(crate) struct Vec3f64 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+#[total]
+pub(crate) fn vec2_zero() -> Vec2 {
+    Vec2 { u: 0.0, v: 0.0 }
+}
+
+#[total]
+pub(crate) fn vec3_zero() -> Vec3 {
+    Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+#[total]
+pub(crate) fn vec3_default_up() -> Vec3 {
+    Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+}
+
+#[total]
+pub(crate) fn vec4_zero() -> Vec4 {
+    Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+}
+
+#[total]
+pub(crate) fn default_material() -> Material {
+    Material {
+        is_given: false,
+        base_color_factor: Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 },
+        base_color_tex: None,
+        metallic_factor: 1.0,
+        roughness_factor: 1.0,
+        metallic_roughness_tex: None,
+        normal_tex: None,
+        normal_scale: 1.0,
+        occlusion_tex: None,
+        occlusion_strength: 1.0,
+        emissive_factor: Vec3 { x: 0.0, y: 0.0, z: 0.0 },
+        emissive_tex: None,
+        alpha_mode: AlphaMode::Opaque,
+        alpha_cutoff: 0.5,
+        double_sided: false,
+    }
+}
+
+#[total]
+pub(crate) fn vec3f64_zero() -> Vec3f64 {
+    Vec3f64 { x: 0.0, y: 0.0, z: 0.0 }
+}
+
+#[total]
+pub(crate) fn is_finite_f32(x: f32) -> bool {
+    x.is_finite()
+}
+
+#[total]
+pub(crate) fn is_finite_vec2(v: Vec2) -> bool {
+    is_finite_f32(v.u) && is_finite_f32(v.v)
+}
+
+#[total]
+pub(crate) fn is_finite_vec3(v: Vec3) -> bool {
+    is_finite_f32(v.x) && is_finite_f32(v.y) && is_finite_f32(v.z)
+}
+
+#[total]
+pub(crate) fn f64_to_finite_f32(v: f64) -> Option<f32> {
+    if !v.is_finite() {
+        return None;
+    }
+    let narrowed: f32 = FloatCast::cast(v);
+    if is_finite_f32(narrowed) {
+        Some(narrowed)
+    } else {
+        None
+    }
+}
+
+#[total]
+pub(crate) fn finite_f64_from_maybe(v: MaybeNan<f64>) -> Option<f64> {
+    if v.is_nan() {
+        return None;
+    }
+    let f = f64::from_bits(v.to_bits());
+    if f.is_finite() { Some(f) } else { None }
+}
+
+#[total]
+pub(crate) fn vec3_to_f64(v: Vec3) -> Vec3f64 {
+    Vec3f64 {
+        x: FloatCast::cast(v.x),
+        y: FloatCast::cast(v.y),
+        z: FloatCast::cast(v.z),
+    }
+}
+
+#[total]
+pub(crate) fn vec3f64_add(a: Vec3f64, b: Vec3f64) -> Option<Vec3f64> {
+    let x = finite_f64_from_maybe(MaybeNan::new(a.x) + MaybeNan::new(b.x))?;
+    let y = finite_f64_from_maybe(MaybeNan::new(a.y) + MaybeNan::new(b.y))?;
+    let z = finite_f64_from_maybe(MaybeNan::new(a.z) + MaybeNan::new(b.z))?;
+    Some(Vec3f64 { x, y, z })
+}
+
+#[total]
+pub(crate) fn vec3f64_sub(a: Vec3f64, b: Vec3f64) -> Option<Vec3f64> {
+    let x = finite_f64_from_maybe(MaybeNan::new(a.x) - MaybeNan::new(b.x))?;
+    let y = finite_f64_from_maybe(MaybeNan::new(a.y) - MaybeNan::new(b.y))?;
+    let z = finite_f64_from_maybe(MaybeNan::new(a.z) - MaybeNan::new(b.z))?;
+    Some(Vec3f64 { x, y, z })
+}
+
+/// Computes `a x b` in `f64`, which avoids intermediate overflow for any finite `f32` inputs.
+#[total]
+pub(crate) fn vec3f64_cross(a: Vec3f64, b: Vec3f64) -> Option<Vec3f64> {
+    let ax = MaybeNan::new(a.x);
+    let ay = MaybeNan::new(a.y);
+    let az = MaybeNan::new(a.z);
+    let bx = MaybeNan::new(b.x);
+    let by = MaybeNan::new(b.y);
+    let bz = MaybeNan::new(b.z);
+    let x = finite_f64_from_maybe(ay * bz - az * by)?;
+    let y = finite_f64_from_maybe(az * bx - ax * bz)?;
+    let z = finite_f64_from_maybe(ax * by - ay * bx)?;
+    Some(Vec3f64 { x, y, z })
+}
+
+#[total]
+pub(crate) fn vec3f64_len(v: Vec3f64) -> Option<f64> {
+    let vx = MaybeNan::new(v.x);
+    let vy = MaybeNan::new(v.y);
+    let vz = MaybeNan::new(v.z);
+    let len_sq = vx * vx + vy * vy + vz * vz;
+    finite_f64_from_maybe(len_sq.sqrt())
+}
+
+/// Normalizes a finite vector using max-component scaling to prevent overflow/underflow.
+#[total]
+pub(crate) fn vec3f64_normalize_or(v: Vec3f64, fallback: Vec3) -> Vec3 {
+    if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+        return fallback;
+    }
+    let max_abs = v.x.abs().max(v.y.abs()).max(v.z.abs());
+    if !(max_abs > 1.0e-30) {
+        return fallback;
+    }
+    let dm = MaybeNan::new(max_abs);
+    let sx = MaybeNan::new(v.x) / dm;
+    let sy = MaybeNan::new(v.y) / dm;
+    let sz = MaybeNan::new(v.z) / dm;
+    let len = (sx * sx + sy * sy + sz * sz).sqrt();
+    if len.is_nan() {
+        return fallback;
+    }
+    let nx = match finite_f64_from_maybe(sx / len) {
+        Some(val) => match f64_to_finite_f32(val) {
+            Some(f) => f,
+            None => return fallback,
+        },
+        None => return fallback,
+    };
+    let ny = match finite_f64_from_maybe(sy / len) {
+        Some(val) => match f64_to_finite_f32(val) {
+            Some(f) => f,
+            None => return fallback,
+        },
+        None => return fallback,
+    };
+    let nz = match finite_f64_from_maybe(sz / len) {
+        Some(val) => match f64_to_finite_f32(val) {
+            Some(f) => f,
+            None => return fallback,
+        },
+        None => return fallback,
+    };
+    Vec3 { x: nx, y: ny, z: nz }
+}
+
+#[total]
+pub(crate) fn vec3_normalize_or(v: Vec3, fallback: Vec3) -> Vec3 {
+    if !is_finite_vec3(v) {
+        return fallback;
+    }
+    vec3f64_normalize_or(vec3_to_f64(v), fallback)
+}
+
+/// Computes area-weighted smooth vertex normals from triangle faces.
+/// Always returns a vector whose length equals `positions.len()`.
+#[total]
+pub(crate) fn compute_smooth_normals(positions: &[Vec3], triangles: &[Triangle]) -> Vec<Vec3>
+    ensures same_len { length result ≡ length positions.now }
+{
+    let vlen = positions.len();
+    let mut accum: Vec<Vec3f64> = Vec::with_capacity(vlen);
+    let mut i: usize = 0;
+    while i < vlen {
+        accum.push(vec3f64_zero());
+        i += 1;
+    }
+
+    let mut t: usize = 0;
+    while t < triangles.len() {
+        let tri = triangles[t];
+        if tri.i0 < vlen && tri.i1 < vlen && tri.i2 < vlen {
+            let p0 = positions[tri.i0];
+            let p1 = positions[tri.i1];
+            let p2 = positions[tri.i2];
+            if is_finite_vec3(p0) && is_finite_vec3(p1) && is_finite_vec3(p2) {
+                let d0 = vec3_to_f64(p0);
+                let d1 = vec3_to_f64(p1);
+                let d2 = vec3_to_f64(p2);
+                if let (Some(e1), Some(e2)) = (vec3f64_sub(d1, d0), vec3f64_sub(d2, d0)) {
+                    if let Some(face_n) = vec3f64_cross(e1, e2) {
+                        if let Some(s) = vec3f64_add(accum[tri.i0], face_n) {
+                            accum[tri.i0] = s;
+                        }
+                        if let Some(s) = vec3f64_add(accum[tri.i1], face_n) {
+                            accum[tri.i1] = s;
+                        }
+                        if let Some(s) = vec3f64_add(accum[tri.i2], face_n) {
+                            accum[tri.i2] = s;
+                        }
+                    }
+                }
+            }
+        }
+        t += 1;
+    }
+
+    let mut normals: Vec<Vec3> = Vec::with_capacity(vlen);
+    let mut j: usize = 0;
+    while j < vlen {
+        normals.push(vec3f64_normalize_or(accum[j], vec3_default_up()));
+        j += 1;
+    }
+    normals
+}
+
+#[total]
+pub(crate) fn is_ascii_ws(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\r' || b == b'\x0b' || b == b'\x0c'
+}
+
+#[total]
+pub(crate) fn trim_ascii_ws<'a>(bytes: &'a [u8]) -> &'a [u8] {
+    let mut start: usize = 0;
+    let mut end: usize = bytes.len();
+    while start < end && is_ascii_ws(bytes[start]) {
+        start += 1;
+    }
+    while end > start && is_ascii_ws(bytes[end - 1]) {
+        end -= 1;
+    }
+    &bytes[start..end]
+}
+
+/// Returns the next `\n`-delimited line without its trailing `\n` or `\r`.
+/// Advances `pos` to the exact byte immediately after `\n` (or to `bytes.len()`).
+#[total]
+pub(crate) fn next_line<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]>
+    requires pos_le { pos.old ≤ length bytes.now }
+    ensures pos_ok { pos.new ≤ length bytes.now }
+    ensures advances { (l : _) → result ≡ Some l → (pos.old < pos.new) × (pos.new ≤ length bytes.now) }
+{
+    let len = bytes.len();
+    if *pos >= len {
+        return None;
+    }
+    let start = *pos;
+    let mut cur = start;
+    while cur < len && bytes[cur] != b'\n' {
+        cur += 1;
+    }
+    let mut line_end = cur;
+    if line_end > start && bytes[line_end - 1] == b'\r' {
+        line_end -= 1;
+    }
+    if cur < len {
+        *pos = cur + 1;
+    } else {
+        *pos = len;
+    }
+    Some(&bytes[start..line_end])
+}
+
+/// Returns the next ASCII-whitespace-delimited token in `line`.
+#[total]
+pub(crate) fn next_token<'a>(line: &'a [u8], pos: &mut usize) -> Option<&'a [u8]>
+    requires pos_le { pos.old ≤ length line.now }
+    ensures pos_ok { pos.new ≤ length line.now }
+    ensures non_empty_and_advances { (t : _) → result ≡ Some t → (0 < length t.now) × (pos.old < pos.new) × (pos.new ≤ length line.now) }
+{
+    let len = line.len();
+    let mut cur = *pos;
+    while cur < len && is_ascii_ws(line[cur]) {
+        cur += 1;
+    }
+    if cur >= len {
+        *pos = len;
+        return None;
+    }
+    let start = cur;
+    cur += 1;
+    while cur < len && !is_ascii_ws(line[cur]) {
+        cur += 1;
+    }
+    *pos = cur;
+    Some(&line[start..cur])
+}
+
+#[total]
+pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+pub(crate) fn intern_object_name(names: &mut Vec<String>, name: &str) -> usize {
+    let target = name.as_bytes();
+    let mut i: usize = 0;
+    while i < names.len() {
+        if eq_bytes(names[i].as_bytes(), target) {
+            return i;
+        }
+        i += 1;
+    }
+    let idx = names.len();
+    names.push(String::from(name));
+    idx
+}
+
+#[total]
+pub(crate) fn parse_ascii_f32(tok: &[u8]) -> Option<f32> {
+    let text = match str::from_utf8(tok) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
+    let val = match f32::from_str(text) {
+        Ok(v) => v,
+        Err(_) => return None,
+    };
+    if is_finite_f32(val) { Some(val) } else { None }
+}
+
+#[total]
+pub(crate) fn parse_ascii_f64_to_f32(tok: &[u8]) -> Option<f32> {
+    let text = match str::from_utf8(tok) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
+    let val = match f64::from_str(text) {
+        Ok(v) => v,
+        Err(_) => return None,
+    };
+    f64_to_finite_f32(val)
+}
+
+#[total]
+pub(crate) fn parse_ascii_i64(tok: &[u8]) -> Option<i64> {
+    let text = match str::from_utf8(tok) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
+    match i64::from_str(text) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}
+
+#[total]
+pub(crate) fn parse_ascii_u64(tok: &[u8]) -> Option<u64> {
+    let text = match str::from_utf8(tok) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
+    match u64::from_str(text) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}
+
+#[total]
+pub(crate) fn parse_ascii_usize(tok: &[u8]) -> Option<usize> {
+    let text = match str::from_utf8(tok) {
+        Ok(s) => s,
+        Err(_) => return None,
+    };
+    match usize::from_str(text) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    }
+}

@@ -1,0 +1,76 @@
+//! Finds in a JPEG file how the camera was held. Every number that is read here comes from the file, so nothing trusts it.
+
+use crate::Turn;
+
+const ORIENTATION: u16 = 0x0112;
+
+/// The bytes of one entry of a directory of notes.
+const ENTRY: usize = 12;
+
+impl Turn {
+    /// What to do with the picture of this JPEG file. No turn if the file does not say, or is not a JPEG.
+    pub fn of_jpeg(file: &[u8]) -> Turn {
+        match notes(file) {
+            Some(notes) => Turn::from_exif(orientation(notes).unwrap_or(1)),
+            None => Turn::NONE,
+        }
+    }
+}
+
+/// The part of the file with the camera's notes, laid out as a TIFF file.
+fn notes(file: &[u8]) -> Option<&[u8]> {
+    if !file.starts_with(&[0xff, 0xd8]) {
+        return None;
+    }
+
+    let mut rest = after(file, 2)?;
+    // A JPEG has a few parts before its pixels. The bound also ends the search in a file made to be slow.
+    for _ in 0..64 {
+        if *rest.get(0)? != 0xff {
+            return None;
+        }
+        let kind = *rest.get(1)?;
+        let length = number(rest, 2, false)? as usize;
+        let part = after(rest, 4)?;
+        if kind == 0xe1 && part.starts_with(b"Exif\0\0") {
+            return after(part, 6);
+        }
+        // Pixels begin.
+        if kind == 0xda {
+            return None;
+        }
+        rest = after(rest, length.saturating_add(2))?;
+    }
+    None
+}
+
+fn orientation(notes: &[u8]) -> Option<u16> {
+    let is_little = notes.starts_with(b"II");
+    // The directory's place has four bytes, and cameras put it right at the start.
+    let (high, low) = if is_little { (6, 4) } else { (4, 6) };
+    if number(notes, high, is_little)? != 0 {
+        return None;
+    }
+
+    let mut entry = after(notes, number(notes, low, is_little)? as usize)?;
+    let count = number(entry, 0, is_little)?;
+    entry = after(entry, 2)?;
+    for _ in 0..count {
+        if number(entry, 0, is_little)? == ORIENTATION {
+            return number(entry, 8, is_little);
+        }
+        entry = after(entry, ENTRY)?;
+    }
+    None
+}
+
+fn number(bytes: &[u8], at: usize, is_little: bool) -> Option<u16> {
+    let bytes = after(bytes, at)?;
+    let pair = [*bytes.get(0)?, *bytes.get(1)?];
+    Some(if is_little { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+}
+
+/// What follows the first `count` bytes, or `None` if there are fewer.
+fn after(bytes: &[u8], count: usize) -> Option<&[u8]> {
+    if count <= bytes.len() { Some(&bytes[count..]) } else { None }
+}

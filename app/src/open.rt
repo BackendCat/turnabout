@@ -1,0 +1,158 @@
+//! Reads a file, whichever of the known formats it has.
+
+use img_dec::{DecodeError, decode_image};
+use mesh_io::{Mesh, ParseError, Vec3, parse_glb, parse_obj, parse_stl};
+use photo::Turn;
+use raisedot::{Picture, Rgb};
+use room::Room;
+use solid::{Corner, Face, Model, Paint, Point, creased};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+pub enum Opened {
+    Photo(Picture),
+    Model(Model),
+}
+
+/// What shows through the clear parts of a photo.
+const BEHIND: Rgb = Rgb { red: 24, green: 26, blue: 32 };
+
+/// The unpainted parts of a model.
+const COPPER: Rgb = Rgb { red: 236, green: 158, blue: 104 };
+
+/// Images on a model are scaled down to this. A terminal shows no more, and finer ones flicker as the model turns.
+const FINEST: u16 = 512;
+
+/// A pixel as the reader gives it, in a `Picture`, and in all smaller copies of that.
+const IMAGE_BYTES: usize = 4;
+const PICTURE_BYTES: usize = 3;
+const COPIES_BYTES: usize = 1;
+
+/// A face in a `Model`, with its edges and all lists on the way there.
+const FACE_BYTES: usize = 600;
+
+/// The error is what is wrong with the file, without its name.
+pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
+    let bytes = read(path, room)?;
+    let extension = path.extension().map_or(String::new(), |end| end.to_string_lossy().to_ascii_lowercase());
+    let parsed = match extension.as_str() {
+        "obj" => parse_obj(&bytes, room),
+        "stl" => parse_stl(&bytes, room),
+        "glb" => parse_glb(&bytes, room),
+        _ => return photo(&bytes, room).map(Opened::Photo),
+    };
+
+    match parsed {
+        Ok(mesh) if mesh.triangles.is_empty() => Err(String::from("no faces in it")),
+        Ok(mesh) => {
+            room.take_all(mesh.triangles.len(), FACE_BYTES).map_err(|error| error.to_string())?;
+            // Tools that write STL mostly take z for up.
+            Ok(Opened::Model(model(&mesh, extension == "stl")))
+        }
+        Err(ParseError::TooLarge(error)) => Err(error.to_string()),
+        Err(ParseError::UnsupportedFormat) => Err(unsupported(&extension.to_ascii_uppercase())),
+        Err(_) => Err(broken(&extension.to_ascii_uppercase())),
+    }
+}
+
+fn unsupported(format: &str) -> String {
+    format!("uses a part of {format} that I cannot read")
+}
+
+fn broken(format: &str) -> String {
+    format!("broken {format} file")
+}
+
+/// The file may be a pipe or a device without an end, so its size is counted as it comes.
+fn read(path: &Path, room: &Room) -> Result<Vec<u8>, String> {
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    let mut piece = [0u8; 1 << 16];
+    loop {
+        let count = file.read(&mut piece).map_err(|error| error.to_string())?;
+        if count == 0 {
+            return Ok(bytes);
+        }
+        // A list that grows takes up to twice its size.
+        room.take(2 * count).map_err(|error| error.to_string())?;
+        bytes.try_reserve(count).map_err(|error| error.to_string())?;
+        bytes.extend_from_slice(&piece[..count]);
+    }
+}
+
+fn photo(bytes: &[u8], room: &Room) -> Result<Picture, String> {
+    let format = if bytes.starts_with(b"\x89PNG") { "PNG" } else { "JPEG" };
+    let image = decode_image(bytes, room).map_err(|error| match error {
+        DecodeError::TooLarge(error) => error.to_string(),
+        DecodeError::InvalidFormat => String::from("not a picture or model that I know"),
+        DecodeError::UnsupportedFormat => unsupported(format),
+        DecodeError::CorruptData | DecodeError::TooMuchData => broken(format),
+    })?;
+    let pixels = image.width * image.height;
+    let room_for = |bytes: usize| room.take_all(pixels, bytes).map_err(|error| error.to_string());
+    room_for(PICTURE_BYTES)?;
+    let stored = picture(image.width, image.height, &image.pixels).ok_or_else(|| {
+        format!("too large: {} x {} pixels, and the limit is {} on each side", image.width, image.height, u16::MAX)
+    })?;
+    drop(image);
+    room.give(pixels * IMAGE_BYTES);
+
+    let turn = Turn::of_jpeg(bytes);
+    let photo = if turn == Turn::NONE {
+        stored
+    } else {
+        room_for(PICTURE_BYTES)?;
+        let upright = turn.applied(&stored);
+        drop(stored);
+        room.give(pixels * PICTURE_BYTES);
+        upright
+    };
+    room_for(COPIES_BYTES)?;
+    Ok(photo)
+}
+
+/// `None` if a side is longer than a `Picture` can have.
+fn picture(width: usize, height: usize, pixels: &[u8]) -> Option<Picture> {
+    Picture::from_rgba(u16::try_from(width).ok()?, u16::try_from(height).ok()?, pixels, BEHIND)
+}
+
+fn model(mesh: &Mesh, is_z_up: bool) -> Model {
+    let upright = |place: Vec3| {
+        // Files have z toward the viewer, and the camera looks along z.
+        if is_z_up { Point::new(place.x, place.z, place.y) } else { Point::new(place.x, place.y, -place.z) }
+    };
+    let faces = mesh.triangles.iter().map(|triangle| {
+        let indices = [triangle.i0, triangle.i1, triangle.i2];
+        let places = indices.map(|i| upright(mesh.positions[i]));
+        let front = (places[2] - places[0]).cross(places[1] - places[0]).unit();
+        let image_places = [triangle.uv0, triangle.uv1, triangle.uv2];
+        let corner = |i: usize| Corner {
+            place: places[i],
+            normal: creased(front, upright(mesh.normals[indices[i]])),
+            image_place: (image_places[i].u, image_places[i].v),
+        };
+        Face { corners: [corner(0), corner(1), corner(2)], paint: triangle.material_id }
+    });
+    Model::new(faces.collect(), paints(mesh))
+}
+
+fn paints(mesh: &Mesh) -> Vec<Paint> {
+    let paints: Vec<Paint> = mesh
+        .materials
+        .iter()
+        .map(|material| {
+            let factor = material.base_color_factor;
+            let image = material.base_color_tex.and_then(|i| mesh.textures.get(i)).and_then(|texture| {
+                let image = picture(texture.width, texture.height, &texture.pixels)?;
+                let is_small = image.width() <= FINEST as i32 && image.height() <= FINEST as i32;
+                Some(if is_small { image } else { image.fitted(FINEST, FINEST) })
+            });
+            let stored = |light: f32| (light.clamp(0.0, 1.0).sqrt() * 255.0) as u8;
+            let colour =
+                if material.is_given { Rgb::new(stored(factor.x), stored(factor.y), stored(factor.z)) } else { COPPER };
+            Paint { colour, image }
+        })
+        .collect();
+    if paints.is_empty() { vec![Paint { colour: COPPER, image: None }] } else { paints }
+}

@@ -1,0 +1,27 @@
+//! Shared decoded image and error types for `img_dec`.
+
+use room::TooLarge;
+
+#[derive(Drop)]
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    /// Tightly packed RGBA8 pixel data (`width * height * 4` bytes, row 0 = top).
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum DecodeError {
+    InvalidFormat,
+    UnsupportedFormat,
+    CorruptData,
+    /// More output than the size in the header allows.
+    TooMuchData,
+    TooLarge(TooLarge),
+}
+
+impl From<TooLarge> for DecodeError {
+    fn from(error: TooLarge) -> DecodeError {
+        DecodeError::TooLarge(error)
+    }
+}

@@ -1,0 +1,408 @@
+//! Pure total byte-slice STL parser supporting binary and ASCII STL files.
+//!
+//! Checks the binary STL exact-length signature FIRST (`bytes.len() >= 84` and
+//! `84 + tri_count * 50 == bytes.len()`) so binary files whose 80-byte header happens to
+//! start with `"solid "` still parse as binary. Emits flat per-triangle vertices with
+//! computed unit face normals (safe `(0, 1, 0)` fallback for zero/degenerate faces),
+//! zero tangents, and a single default material.
+
+use crate::types::{
+    Material, Mesh, ParseError, Triangle, Vec2, Vec3, Vec4, default_material, eq_bytes,
+    is_finite_f32, next_line, next_token, parse_ascii_f32, trim_ascii_ws, vec2_zero,
+    vec3_default_up, vec3_to_f64, vec3_zero, vec3f64_cross, vec3f64_normalize_or, vec3f64_sub,
+    vec4_zero,
+};
+use room::Room;
+
+/// Three corners with their normals and tangents, and the triangle in both lists that it passes through.
+const TRIANGLE_BYTES: usize = 240;
+
+#[total]
+fn read_u32_le_stl(data: &[u8], off: usize) -> Result<u32, ParseError> {
+    if off > data.len() || data.len() - off < 4 {
+        return Err(ParseError::MalformedData);
+    }
+    Ok(u32::from_le_bytes([
+        data[off],
+        data[off + 1],
+        data[off + 2],
+        data[off + 3],
+    ]))
+}
+
+#[total]
+fn read_f32_le_finite_stl(data: &[u8], off: usize) -> Result<f32, ParseError> {
+    if off > data.len() || data.len() - off < 4 {
+        return Err(ParseError::MalformedData);
+    }
+    let val = f32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]);
+    if is_finite_f32(val) {
+        Ok(val)
+    } else {
+        Err(ParseError::MalformedData)
+    }
+}
+
+#[total]
+fn is_binary_stl(bytes: &[u8]) -> bool {
+    if bytes.len() < 84 {
+        return false;
+    }
+    let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+    match tri_count.checked_mul(50).and_then(|n| 84_usize.checked_add(n)) {
+        Some(expected) => expected == bytes.len(),
+        None => false,
+    }
+}
+
+#[total]
+fn compute_face_normal(p0: Vec3, p1: Vec3, p2: Vec3) -> Vec3 {
+    let d0 = vec3_to_f64(p0);
+    let d1 = vec3_to_f64(p1);
+    let d2 = vec3_to_f64(p2);
+    match (vec3f64_sub(d1, d0), vec3f64_sub(d2, d0)) {
+        (Some(e1), Some(e2)) => match vec3f64_cross(e1, e2) {
+            Some(c) => vec3f64_normalize_or(c, vec3_default_up()),
+            None => vec3_default_up(),
+        },
+        _ => vec3_default_up(),
+    }
+}
+
+#[total]
+fn push_stl_tri_checked(
+    triangles: &mut Vec<Triangle>,
+    vlen: usize,
+    i0: usize,
+    i1: usize,
+    i2: usize,
+    uv0: Vec2,
+    uv1: Vec2,
+    uv2: Vec2,
+    material_id: usize,
+) -> Result<(), ParseError>
+    requires valid_in { specs.all_valid_tris vlen triangles.old }
+    ensures valid_out { specs.all_valid_tris vlen triangles.new }
+{
+    if i0 < vlen && i1 < vlen && i2 < vlen {
+        triangles.push(Triangle {
+            i0,
+            i1,
+            i2,
+            uv0,
+            uv1,
+            uv2,
+            material_id,
+        });
+        Ok(())
+    } else {
+        Err(ParseError::MalformedData)
+    }
+}
+
+#[total]
+fn finish_stl_mesh(
+    positions: Vec<Vec3>,
+    normals: Vec<Vec3>,
+    tangents: Vec<Vec4>,
+    triangles: Vec<Triangle>,
+) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    if positions.is_empty() || normals.len() != positions.len() {
+        return Err(ParseError::EmptyInput);
+    }
+    let vlen = positions.len();
+    let mut checked_tris: Vec<Triangle> = Vec::with_capacity(triangles.len());
+    let mut ti: usize = 0;
+    while ti < triangles.len() {
+        let tr = triangles[ti];
+        push_stl_tri_checked(
+            &mut checked_tris,
+            vlen,
+            tr.i0,
+            tr.i1,
+            tr.i2,
+            tr.uv0,
+            tr.uv1,
+            tr.uv2,
+            tr.material_id,
+        )?;
+        ti += 1;
+    }
+    let mut materials: Vec<Material> = Vec::with_capacity(1);
+    materials.push(default_material());
+    Ok(Mesh {
+        positions,
+        normals,
+        tangents,
+        triangles: checked_tris,
+        materials,
+        textures: Vec::new(),
+        object_names: Vec::new(),
+        triangle_objects: Vec::new(),
+    })
+}
+
+fn parse_binary_stl(bytes: &[u8], room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    let tri_count = read_u32_le_stl(bytes, 80)? as usize;
+    let expected = match tri_count.checked_mul(50).and_then(|n| 84_usize.checked_add(n)) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    if expected != bytes.len() {
+        return Err(ParseError::MalformedData);
+    }
+    if tri_count == 0 {
+        return Err(ParseError::EmptyInput);
+    }
+    let vert_cap = match tri_count.checked_mul(3) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    room.take_all(tri_count, TRIANGLE_BYTES)?;
+    let mut positions: Vec<Vec3> = Vec::with_capacity(vert_cap);
+    let mut normals: Vec<Vec3> = Vec::with_capacity(vert_cap);
+    let mut tangents: Vec<Vec4> = Vec::with_capacity(vert_cap);
+    let mut triangles: Vec<Triangle> = Vec::with_capacity(tri_count);
+
+    let mut ti: usize = 0;
+    while ti < tri_count {
+        let base = match ti.checked_mul(50).and_then(|o| 84_usize.checked_add(o)) {
+            Some(v) if v <= bytes.len() && bytes.len() - v >= 50 => v,
+            _ => return Err(ParseError::MalformedData),
+        };
+        let p0 = Vec3 {
+            x: read_f32_le_finite_stl(bytes, base + 12)?,
+            y: read_f32_le_finite_stl(bytes, base + 16)?,
+            z: read_f32_le_finite_stl(bytes, base + 20)?,
+        };
+        let p1 = Vec3 {
+            x: read_f32_le_finite_stl(bytes, base + 24)?,
+            y: read_f32_le_finite_stl(bytes, base + 28)?,
+            z: read_f32_le_finite_stl(bytes, base + 32)?,
+        };
+        let p2 = Vec3 {
+            x: read_f32_le_finite_stl(bytes, base + 36)?,
+            y: read_f32_le_finite_stl(bytes, base + 40)?,
+            z: read_f32_le_finite_stl(bytes, base + 44)?,
+        };
+        let n = compute_face_normal(p0, p1, p2);
+        let b = positions.len();
+        let i1 = match b.checked_add(1) {
+            Some(v) => v,
+            None => return Err(ParseError::MalformedData),
+        };
+        let i2 = match b.checked_add(2) {
+            Some(v) => v,
+            None => return Err(ParseError::MalformedData),
+        };
+        positions.push(p0);
+        positions.push(p1);
+        positions.push(p2);
+        normals.push(n);
+        normals.push(n);
+        normals.push(n);
+        tangents.push(vec4_zero());
+        tangents.push(vec4_zero());
+        tangents.push(vec4_zero());
+        triangles.push(Triangle {
+            i0: b,
+            i1,
+            i2,
+            uv0: vec2_zero(),
+            uv1: vec2_zero(),
+            uv2: vec2_zero(),
+            material_id: 0,
+        });
+        ti += 1;
+    }
+
+    finish_stl_mesh(positions, normals, tangents, triangles)
+}
+
+#[total]
+fn parse_stl_vec3(line: &[u8], pos: &mut usize) -> Result<Vec3, ParseError>
+    requires pos_le { pos.old ≤ length line.now }
+    ensures pos_ok { pos.new ≤ length line.now }
+{
+    let tx = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let ty = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let tz = match next_token(line, pos) {
+        Some(t) => t,
+        None => return Err(ParseError::MalformedData),
+    };
+    let x = match parse_ascii_f32(tx) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let y = match parse_ascii_f32(ty) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    let z = match parse_ascii_f32(tz) {
+        Some(v) => v,
+        None => return Err(ParseError::MalformedData),
+    };
+    if next_token(line, pos).is_some() {
+        return Err(ParseError::MalformedData);
+    }
+    Ok(Vec3 { x, y, z })
+}
+
+fn parse_ascii_stl(bytes: &[u8], room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut normals: Vec<Vec3> = Vec::new();
+    let mut tangents: Vec<Vec4> = Vec::new();
+    let mut triangles: Vec<Triangle> = Vec::new();
+
+    let mut saw_solid = false;
+    let mut in_solid = false;
+    let mut in_facet = false;
+    let mut in_loop = false;
+    let mut got_loop = false;
+    let mut tri_vi: usize = 0;
+    let mut v0 = vec3_zero();
+    let mut v1 = vec3_zero();
+    let mut v2 = vec3_zero();
+
+    let mut cursor: usize = 0;
+    while let Some(raw_line) = next_line(bytes, &mut cursor) {
+        let line = trim_ascii_ws(raw_line);
+        if line.len() == 0 {
+            continue;
+        }
+        let mut lpos: usize = 0;
+        let kw = match next_token(line, &mut lpos) {
+            Some(t) => t,
+            None => continue,
+        };
+
+        if !in_solid {
+            if eq_bytes(kw, b"solid") {
+                saw_solid = true;
+                in_solid = true;
+            } else {
+                return Err(ParseError::InvalidHeader);
+            }
+        } else if !in_facet {
+            if eq_bytes(kw, b"facet") {
+                let nkw = match next_token(line, &mut lpos) {
+                    Some(t) => t,
+                    None => return Err(ParseError::MalformedData),
+                };
+                if !eq_bytes(nkw, b"normal") {
+                    return Err(ParseError::MalformedData);
+                }
+                let _stored_n = parse_stl_vec3(line, &mut lpos)?;
+                in_facet = true;
+                got_loop = false;
+            } else if eq_bytes(kw, b"endsolid") {
+                in_solid = false;
+            } else {
+                return Err(ParseError::MalformedData);
+            }
+        } else if !in_loop {
+            if eq_bytes(kw, b"outer") {
+                let lkw = match next_token(line, &mut lpos) {
+                    Some(t) => t,
+                    None => return Err(ParseError::MalformedData),
+                };
+                if !eq_bytes(lkw, b"loop") || next_token(line, &mut lpos).is_some() {
+                    return Err(ParseError::MalformedData);
+                }
+                in_loop = true;
+                tri_vi = 0;
+            } else if eq_bytes(kw, b"endfacet") {
+                if !got_loop || next_token(line, &mut lpos).is_some() {
+                    return Err(ParseError::MalformedData);
+                }
+                in_facet = false;
+            } else {
+                return Err(ParseError::MalformedData);
+            }
+        } else if eq_bytes(kw, b"vertex") {
+            let p = parse_stl_vec3(line, &mut lpos)?;
+            if tri_vi == 0 {
+                v0 = p;
+            } else if tri_vi == 1 {
+                v1 = p;
+            } else if tri_vi == 2 {
+                v2 = p;
+            } else {
+                return Err(ParseError::MalformedData);
+            }
+            tri_vi += 1;
+        } else if eq_bytes(kw, b"endloop") {
+            if tri_vi != 3 || next_token(line, &mut lpos).is_some() {
+                return Err(ParseError::MalformedData);
+            }
+            let n = compute_face_normal(v0, v1, v2);
+            let b = positions.len();
+            let i1 = match b.checked_add(1) {
+                Some(v) => v,
+                None => return Err(ParseError::MalformedData),
+            };
+            let i2 = match b.checked_add(2) {
+                Some(v) => v,
+                None => return Err(ParseError::MalformedData),
+            };
+            // Lists that grow take up to twice their size.
+            room.take(2 * TRIANGLE_BYTES)?;
+            positions.push(v0);
+            positions.push(v1);
+            positions.push(v2);
+            normals.push(n);
+            normals.push(n);
+            normals.push(n);
+            tangents.push(vec4_zero());
+            tangents.push(vec4_zero());
+            tangents.push(vec4_zero());
+            triangles.push(Triangle {
+                i0: b,
+                i1,
+                i2,
+                uv0: vec2_zero(),
+                uv1: vec2_zero(),
+                uv2: vec2_zero(),
+                material_id: 0,
+            });
+            in_loop = false;
+            got_loop = true;
+        } else {
+            return Err(ParseError::MalformedData);
+        }
+    }
+
+    if !saw_solid {
+        return Err(ParseError::InvalidHeader);
+    }
+    if in_solid || in_facet || in_loop {
+        return Err(ParseError::MalformedData);
+    }
+    finish_stl_mesh(positions, normals, tangents, triangles)
+}
+
+/// Parses a binary or ASCII STL file into a flat-shaded `Mesh`.
+pub fn parse_stl(bytes: &[u8], room: &Room) -> Result<Mesh, ParseError>
+    ensures valid { (m : _) → result ≡ Ok m → specs.valid_mesh m }
+{
+    if bytes.is_empty() {
+        return Err(ParseError::EmptyInput);
+    }
+    if is_binary_stl(bytes) {
+        parse_binary_stl(bytes, room)
+    } else {
+        parse_ascii_stl(bytes, room)
+    }
+}

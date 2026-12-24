@@ -1,0 +1,289 @@
+//! The terminal itself: its size, its keys as they are pressed, and a screen of its own while the program runs.
+//!
+//! Raw mode follows `ratterm` (https://github.com/KakiGit/ratterm, MIT): the standard library has a call that reads a
+//! terminal's settings, and the same call with another number writes them.
+
+use pixels::Projector;
+use plain::plain;
+use std::io::{self, IsTerminal, Write};
+use std::os::fd::AsRawFd;
+use std::os::linux;
+use std::panic;
+use std::signal::{Signal, Signals};
+use std::time::{Duration, Instant};
+
+const STDOUT: u32 = 1;
+
+const TCGETS: u32 = 0x5401;
+const TCSETS: u32 = 0x5402;
+const TCFLSH: u32 = 0x540b;
+const TIOCGWINSZ: u32 = 0x5413;
+
+/// For `TCFLSH`: what was written and not yet read.
+const TCOFLUSH: u32 = 1;
+
+/// To read and write, without waiting for the terminal, not for child programs, and without becoming its owner.
+const OPENING: u32 = 0x2 | 0x800 | 0x80000 | 0x100;
+
+/// Another screen, no cursor, and mouse buttons and drags as `CSI <`.
+const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h";
+/// The first two end a frame that was cut off.
+const LEAVE: &str = "\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l";
+
+/// How long the last text may take. A terminal that has stopped reading gets no more time than this.
+const PATIENCE: Duration = Duration::from_millis(400);
+
+/// `struct termios` of the kernel: four words of flags, a byte, and then the control characters.
+type Settings = [u8; 36];
+
+const INPUT_FLAGS: usize = 0;
+const LOCAL_FLAGS: usize = 12;
+const WAIT_TENTHS: usize = 17 + 5;
+const LEAST_BYTES: usize = 17 + 6;
+
+/// Return as a line feed, and Ctrl+S and Ctrl+Q as stop and go.
+const ICRNL_IXON: u32 = 0x100 | 0x400;
+/// Echo, whole lines, and signals from keys such as Ctrl+C.
+const ECHO_ICANON_ISIG: u32 = 0x8 | ICANON | 0x1;
+const ICANON: u32 = 0x2;
+/// Keys such as Ctrl+V, which only shells and editors use.
+const IEXTEN: u32 = 0x8000;
+
+pub const READABLE: u8 = 1;
+const WRITABLE: u8 = 4;
+
+const EINTR: isize = -4;
+const EAGAIN: isize = -11;
+
+/// How large the terminal is in cells and, if it tells, in pixels (0 if not).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+pub fn size() -> Option<Size> {
+    let mut answer = [0u8; 8];
+    if linux::ioctl_tiocgwinsz(STDOUT, TIOCGWINSZ, &mut answer) < 0 {
+        return None;
+    }
+
+    let number = |i: usize| u16::from_le_bytes([answer[i], answer[i + 1]]);
+    let size = Size { rows: number(0), columns: number(2), width: number(4), height: number(6) };
+    if size.rows == 0 || size.columns == 0 { None } else { Some(size) }
+}
+
+/// What ended a wait.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Woken {
+    /// Time is up, or there is input, or the terminal took some of the text.
+    ToGoOn,
+    /// The terminal had another size for a moment at least, and may have lost what it showed.
+    Resized,
+    /// Somebody asks the program to end.
+    ToLeave(Signal),
+}
+
+/// The terminal in raw mode. It is put back as it was at every end that the program can see: when this goes, at a panic, and
+/// when a signal such as SIGTERM or a closed window asks the program to end.
+///
+/// Nothing here waits for a terminal that has stopped reading: text is kept until `wait` finds that it can go on.
+pub struct Session {
+    terminal: u32,
+    before: Settings,
+    raw: Settings,
+    /// Whether another program of the same pipeline has the terminal too. `ffmpeg` changes its settings at its start, and puts
+    /// them back at its end, which is in the middle of this program.
+    is_shared: bool,
+    signals: Signals,
+    unsent: Vec<u8>,
+    /// How much of `unsent` has gone out.
+    sent: usize,
+}
+
+impl Session {
+    pub fn start() -> io::Result<Session> {
+        let terminal = opened(b"/proc/self/fd/1\0")?;
+        let mut before = [0; 36];
+        checked(linux::ioctl_tcgets(terminal, TCGETS, &mut before))?;
+        let is_shared = !io::stdin().is_terminal();
+        if is_shared && !has_flags(&before, LOCAL_FLAGS, ICANON) {
+            // The other program was first. These are not the settings that a shell needs.
+            set_flags(&mut before, INPUT_FLAGS, ICRNL_IXON);
+            set_flags(&mut before, LOCAL_FLAGS, ECHO_ICANON_ISIG | IEXTEN);
+        }
+        let signals =
+            Signals::new(&[Signal::Hangup, Signal::Interrupt, Signal::Quit, Signal::Terminate, Signal::WindowChange])?;
+        // A panic runs no destructor.
+        panic::set_hook(Box::new(move |info| {
+            restore(terminal, before);
+            complain(&info.to_string());
+        }));
+
+        let mut raw = before;
+        clear_flags(&mut raw, INPUT_FLAGS, ICRNL_IXON);
+        clear_flags(&mut raw, LOCAL_FLAGS, ECHO_ICANON_ISIG);
+        // A read returns what there is, even nothing.
+        raw[WAIT_TENTHS] = 0;
+        raw[LEAST_BYTES] = 0;
+        checked(linux::ioctl_tcgets(terminal, TCSETS, &mut raw))?;
+        let mut session = Session { terminal, before, raw, is_shared, signals, unsent: Vec::new(), sent: 0 };
+        session.send(ENTER);
+        Ok(session)
+    }
+
+    /// Adds text to what goes out during the next waits.
+    pub fn send(&mut self, text: &str) {
+        self.unsent.extend_from_slice(text.as_bytes());
+    }
+
+    /// Whether the terminal has taken everything. A new frame before that would only be late.
+    pub fn is_idle(&self) -> bool {
+        self.unsent.is_empty()
+    }
+
+    /// Waits for this many milliseconds at most, sends, and adds what is typed to `bytes`. An error if the terminal is gone.
+    pub fn wait(&mut self, milliseconds: u32, bytes: &mut Vec<u8>) -> io::Result<Woken> {
+        if self.is_shared {
+            checked(linux::ioctl_tcgets(self.terminal, TCSETS, &mut self.raw))?;
+        }
+        let wanted = if self.is_idle() { READABLE } else { READABLE | WRITABLE };
+        let Some([signal, terminal]) =
+            answers([(self.signals.as_raw_fd() as u32, READABLE), (self.terminal, wanted)], milliseconds)
+        else {
+            return Ok(Woken::ToGoOn);
+        };
+
+        if signal != 0 {
+            let signal = self.signals.wait()?;
+            return Ok(if signal == Signal::WindowChange { Woken::Resized } else { Woken::ToLeave(signal) });
+        }
+        if terminal & WRITABLE != 0 {
+            self.push()?;
+        }
+        // What is neither is an error or an end, and a read tells which.
+        if terminal & !WRITABLE != 0 {
+            let mut chunk = [0u8; 1024];
+            let count = checked(linux::read(self.terminal, &mut chunk))?;
+            if count == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the terminal is gone"));
+            }
+            bytes.extend_from_slice(&chunk[..count]);
+        }
+        Ok(Woken::ToGoOn)
+    }
+
+    fn push(&mut self) -> io::Result<()> {
+        match linux::write(self.terminal, &self.unsent[self.sent..]) {
+            EAGAIN | EINTR => {}
+            answer => self.sent += checked(answer)?,
+        }
+        if self.sent == self.unsent.len() {
+            self.unsent.clear();
+            self.sent = 0;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        restore(self.terminal, self.before);
+    }
+}
+
+/// The settings come first, since they need nothing from a terminal that may have stopped reading. What it has not read of the
+/// last frame is thrown away to make room, so a sequence or an image may have been cut in two and has to end first.
+fn restore(terminal: u32, before: Settings) {
+    let mut before = before;
+    let _ = linux::ioctl_tcgets(terminal, TCSETS, &mut before);
+    // The library names each call after one use, and this one takes any number.
+    let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCOFLUSH);
+    let mut text = String::from(pixels::BREAK_OFF);
+    text.push_str(&Projector::new(0).remove());
+    text.push_str(LEAVE);
+    deliver(terminal, text.as_bytes());
+}
+
+/// A terminal that the shell gave, opened once more for this program alone: turning off waiting on the given one would turn
+/// it off for the shell as well. The second name is for a user who may not open the first, as after `su`.
+fn opened(given: &[u8]) -> io::Result<u32> {
+    let own = linux::open(given, OPENING, 0);
+    Ok(checked(if own < 0 { linux::open(b"/dev/tty\0", OPENING, 0) } else { own })? as u32)
+}
+
+/// Sends text now, or as much of it as the terminal takes in a moment.
+fn deliver(terminal: u32, text: &[u8]) {
+    let end = Instant::now() + PATIENCE;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+        if left == 0 || answers([(terminal, WRITABLE)], left).is_none() {
+            return;
+        }
+        match linux::write(terminal, rest) {
+            EAGAIN | EINTR => {}
+            count if count > 0 => rest = &rest[count as usize..],
+            _ => return,
+        }
+    }
+}
+
+/// What came of what was asked for, for each file. `None` if nothing did in this time.
+pub fn answers<const COUNT: usize>(files: [(u32, u8); COUNT], milliseconds: u32) -> Option<[u8; COUNT]> {
+    // The kernel's `struct pollfd`: four bytes of file, two of what to wait for, two of what came.
+    let mut watched = Vec::new();
+    for (file, wanted) in files {
+        watched.extend_from_slice(&file.to_le_bytes());
+        watched.extend_from_slice(&[wanted, 0, 0, 0]);
+    }
+    if linux::poll(&mut watched, COUNT as u32, milliseconds) <= 0 {
+        return None;
+    }
+
+    let mut answers = [0; COUNT];
+    for i in 0..COUNT {
+        answers[i] = watched[8 * i + 6];
+    }
+    Some(answers)
+}
+
+/// Prints a message about an error. It goes nowhere if standard error is closed, and a terminal that has stopped reading is
+/// not waited for.
+pub fn complain(message: &str) {
+    let line = format!("turnabout: {}\n", plain(message.as_bytes()));
+    if io::stderr().is_terminal() {
+        if let Ok(terminal) = opened(b"/proc/self/fd/2\0") {
+            return deliver(terminal, line.as_bytes());
+        }
+    }
+    let _ = io::stderr().write_all(line.as_bytes());
+}
+
+fn clear_flags(settings: &mut Settings, at: usize, flags: u32) {
+    for (i, byte) in flags.to_le_bytes().into_iter().enumerate() {
+        settings[at + i] &= !byte;
+    }
+}
+
+fn set_flags(settings: &mut Settings, at: usize, flags: u32) {
+    for (i, byte) in flags.to_le_bytes().into_iter().enumerate() {
+        settings[at + i] |= byte;
+    }
+}
+
+fn has_flags(settings: &Settings, at: usize, flags: u32) -> bool {
+    flags.to_le_bytes().into_iter().enumerate().all(|(i, byte)| settings[at + i] & byte == byte)
+}
+
+pub fn write(text: &str) -> io::Result<()> {
+    let mut out = io::stdout();
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
+pub fn checked(answer: isize) -> io::Result<usize> {
+    if answer < 0 { Err(io::Error::from_raw_os_error(-answer as i32)) } else { Ok(answer as usize) }
+}

@@ -1,0 +1,39 @@
+use crate::{Event, first_event};
+
+#[test]
+#[partial]
+fn each_sequence_has_its_event_and_length() {
+    let cases: [(&[u8], Event, usize); 19] = [
+        (b"q", Event::Key(b'q'), 1),
+        (b"\x03q", Event::Key(3), 1),
+        (b"\x1b[A", Event::Up, 3),
+        (b"\x1bOB", Event::Down, 3),
+        (b"\x1b[1;5C", Event::Right, 6),
+        (b"\x1b\x1b[D", Event::Escape, 1),
+        (b"\x1bq", Event::Other, 2),
+        (b"\x1bmq", Event::Other, 2),
+        (b"\x1b[<0;10;5M", Event::Press(9, 4), 10),
+        (b"\x1b[<32;11;5M", Event::Drag(10, 4), 11),
+        (b"\x1b[<0;11;5m", Event::Release, 10),
+        (b"\x1b[<68;1;1M", Event::WheelUp, 10),
+        (b"\x1b[<65;1;1Mq", Event::WheelDown, 10),
+        (b"\x1b[<66;40;12M", Event::Other, 12),
+        (b"\x1b[<67;40;12M", Event::Other, 12),
+        (b"\x1b[<128;40;12M", Event::Other, 13),
+        (b"\x1b_Gi=9;OK\x1b\\q", Event::Graphics, 11),
+        (b"\x1b_Gi=9;EINVAL\x1b\\", Event::Other, 15),
+        (b"\x1b[<0;0;99999999M", Event::Press(0, 65534), 16),
+    ];
+    for (bytes, event, used) in cases {
+        assert_eq!(first_event(bytes), Some((event, used)));
+    }
+}
+
+#[test]
+#[partial]
+fn an_unfinished_sequence_waits() {
+    let cases: [&[u8]; 5] = [b"", b"\x1b_Gi=9;OK\x1b", b"\x1b", b"\x1b[", b"\x1b[<0;10;5"];
+    for bytes in cases {
+        assert_eq!(first_event(bytes), None);
+    }
+}

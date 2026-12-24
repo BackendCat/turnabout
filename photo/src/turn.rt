@@ -1,0 +1,47 @@
+use raisedot::{Picture, Rgb};
+
+/// What to do with a stored picture before it is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Turn {
+    /// First swap rows and columns.
+    pub transposed: bool,
+    /// Then mirror left and right.
+    pub mirrored: bool,
+    /// Then mirror top and bottom.
+    pub flipped: bool,
+}
+
+impl Turn {
+    pub const NONE: Turn = Turn { transposed: false, mirrored: false, flipped: false };
+
+    /// The orientation that Exif numbers from 1 to 8. Other numbers mean no turn.
+    pub fn from_exif(orientation: u16) -> Turn {
+        match orientation {
+            2 => Turn { transposed: false, mirrored: true, flipped: false },
+            3 => Turn { transposed: false, mirrored: true, flipped: true },
+            4 => Turn { transposed: false, mirrored: false, flipped: true },
+            5 => Turn { transposed: true, mirrored: false, flipped: false },
+            6 => Turn { transposed: true, mirrored: true, flipped: false },
+            7 => Turn { transposed: true, mirrored: true, flipped: true },
+            8 => Turn { transposed: true, mirrored: false, flipped: true },
+            _ => Turn::NONE,
+        }
+    }
+
+    /// The stored picture, the right way up. Its sides have at most 65,535 pixels.
+    pub fn applied(self, stored: &Picture) -> Picture {
+        let (width, height) =
+            if self.transposed { (stored.height(), stored.width()) } else { (stored.width(), stored.height()) };
+        let mut upright = Picture::new(width as u16, height as u16, Rgb::BLACK);
+        for y in 0..height {
+            for x in 0..width {
+                let from_x = if self.mirrored { width - 1 - x } else { x };
+                let from_y = if self.flipped { height - 1 - y } else { y };
+                let colour = if self.transposed { stored.at(from_y, from_x) } else { stored.at(from_x, from_y) };
+                upright.put(x, y, colour);
+            }
+        }
+        upright
+    }
+}
+

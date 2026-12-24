@@ -1,0 +1,177 @@
+//! Shows photos, turning 3D models and films in the terminal.
+
+#![dialect(Rust)]
+
+mod film;
+mod input;
+mod lightbox;
+mod look;
+mod open;
+mod stage;
+mod terminal;
+mod turntable;
+
+use film::Film;
+use lightbox::Lightbox;
+use look::Look;
+use open::{Opened, open};
+use plain::plain;
+use room::Room;
+use solid::knot;
+use stage::{MOST_CELLS, Scene, Stage, view_bytes};
+use std::ffi::OsString;
+use std::io::{self, IsTerminal};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
+use std::process::ExitCode;
+use turntable::Turntable;
+
+const USAGE: &str = "\
+Shows photos, turning 3D models and films in the terminal.
+
+  turnabout photo.jpg    a photo: PNG, JPEG
+  turnabout model.glb    a model: GLB, OBJ, STL
+  turnabout              a built-in model
+  turnabout -            a film from a pipe, as ffmpeg writes it:
+
+  ffmpeg -nostdin -v fatal -i film.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - | turnabout -
+
+Options
+  --as LOOK              blocks, dots, ascii, lines or pixels; m changes it
+  --size 80x24           columns and rows (the whole terminal)
+  --print                print once and leave, also without a terminal
+  --version              print the version
+  --licenses             print the notices of the code in this program
+
+Keys
+  drag, arrows           turn a model, move a photo
+  wheel, + and -         closer and farther
+  space                  stop a model or a film, and let it go
+  m                      draw it another way
+  r                      start again (not a film)
+  q, Escape, Ctrl+C      leave
+";
+
+const VERSION: &str = "turnabout 0.1.0\n";
+
+struct Request {
+    path: Option<OsString>,
+    look: Option<Look>,
+    size: Option<(u16, u16)>,
+    is_printed: bool,
+}
+
+/// The notice of every part that is copied into this program. `tools/licenses.py` writes it.
+const LICENSES: &str = include_str!("licenses.txt");
+
+fn main() -> ExitCode {
+    let words: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let has = |option: &str| words.iter().any(|word| word.as_bytes() == option.as_bytes());
+    let result = if has("--help") || has("-h") {
+        printed(USAGE)
+    } else if has("--version") {
+        printed(VERSION)
+    } else if has("--licenses") {
+        printed(LICENSES)
+    } else {
+        request(&words).and_then(run)
+    };
+
+    match result {
+        Ok(code) => code,
+        Err(message) => {
+            terminal::complain(&message);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn printed(text: &str) -> Result<ExitCode, String> {
+    terminal::write(text).map_err(|error| error.to_string())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn request(words: &[OsString]) -> Result<Request, String> {
+    let mut request = Request { path: None, look: None, size: None, is_printed: false };
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let word = word.as_bytes();
+        if word == b"--print" {
+            request.is_printed = true;
+        } else if word == b"--as" {
+            let name = words.next().ok_or("--as needs blocks, dots, ascii, lines or pixels")?;
+            let name = plain(name.as_bytes());
+            request.look = Some(Look::named(&name).ok_or_else(|| format!("there is no look {name}; try --help"))?);
+        } else if word == b"--size" {
+            let size = words.next().ok_or("--size needs a size such as 80x24")?;
+            let size = plain(size.as_bytes());
+            request.size = Some(parsed_size(&size).ok_or_else(|| {
+                format!("--size takes a size such as 80x24, up to {}x{}, not {size}", MOST_CELLS.0, MOST_CELLS.1)
+            })?);
+        } else if word.starts_with(b"--") {
+            return Err(format!("there is no option {}; try --help", plain(word)));
+        } else if request.path.is_some() {
+            return Err(String::from("only one file at a time"));
+        } else {
+            request.path = Some(OsString::from_vec(word.to_vec()));
+        }
+    }
+    Ok(request)
+}
+
+fn parsed_size(text: &str) -> Option<(u16, u16)> {
+    let (columns, rows) = text.split_once('x')?;
+    let (columns, rows) = (columns.parse().ok()?, rows.parse().ok()?);
+    let fits = |size: u16, most: u16| 1 <= size && size <= most;
+    if fits(columns, MOST_CELLS.0) && fits(rows, MOST_CELLS.1) { Some((columns, rows)) } else { None }
+}
+
+fn run(mut request: Request) -> Result<ExitCode, String> {
+    let room = Room::new(room::LIMIT);
+    let is_film = request.path.as_ref().is_some_and(|path| path.as_bytes() == b"-");
+    // Keys come from the terminal that standard output is, so a film can take standard input.
+    let is_interactive = io::stdout().is_terminal() && (is_film || io::stdin().is_terminal());
+    request.is_printed = request.is_printed || !is_interactive;
+    if is_film {
+        let film = Film::open(&room).map_err(|error| format!("standard input: {error}"))?;
+        return show(film, false, &request, &room);
+    }
+
+    let (name, opened) = match &request.path {
+        Some(path) => {
+            let path = Path::new(path);
+            let opened = open(path, &room)
+                .map_err(|error| format!("{}: {error}", plain(path.as_os_str().as_bytes())))?;
+            (plain(path.file_name().unwrap_or(path.as_os_str()).as_bytes()), opened)
+        }
+        None => (String::from("knot"), Opened::Model(knot())),
+    };
+
+    match opened {
+        Opened::Photo(photo) => show(Lightbox::new(name, photo), true, &request, &room),
+        Opened::Model(model) => show(Turntable::new(name, model), false, &request, &room),
+    }
+}
+
+fn show(mut scene: impl Scene, is_photo: bool, request: &Request, room: &Room) -> Result<ExitCode, String> {
+    let look = request.look.unwrap_or(Look::Blocks);
+    if request.is_printed {
+        let (columns, rows) = request.size.unwrap_or_else(room_above_prompt);
+        room.take(view_bytes(columns, rows)).map_err(|error| error.to_string())?;
+        return printed(&scene.print(look, columns, rows).render());
+    }
+
+    // Pixels cost far more bytes than cells, which a turning model would send thirty times a second.
+    let prefers_pixels = is_photo && request.look.is_none();
+    match Stage::new(scene, look, prefers_pixels, request.size, room).run()? {
+        // What a shell reports for a program that a signal ended.
+        Some(signal) => Ok(ExitCode::from(128 + signal.number() as u8)),
+        None => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// The terminal without its last line, where the shell writes next.
+fn room_above_prompt() -> (u16, u16) {
+    let (columns, rows) = terminal::size().map_or((80, 24), |size| (size.columns, size.rows));
+    (columns.min(MOST_CELLS.0), rows.saturating_sub(1).clamp(1, MOST_CELLS.1))
+}

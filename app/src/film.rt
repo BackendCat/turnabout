@@ -1,0 +1,153 @@
+//! A film from standard input, as `ffmpeg` writes it. It runs by the clock: a frame that comes late is dropped, and one that
+//! comes early waits in the pipe, which makes the other program wait too.
+
+use crate::input::Input;
+use crate::look::Look;
+use crate::stage::{Scene, centred};
+use keys::Event;
+use raisedot::{Frame, Picture};
+use room::Room;
+use std::time::{Duration, Instant};
+use y4m::{Format, Frames, Refusal};
+
+/// How long the keys may have to wait while frames are read.
+const PATIENCE: Duration = Duration::from_millis(15);
+
+pub struct Film {
+    input: Input,
+    frames: Frames,
+    /// How many frames have come whole.
+    come: u64,
+    /// How long the film has run.
+    seconds: f64,
+    is_stopped: bool,
+    /// What ended it.
+    end: Option<&'static str>,
+}
+
+impl Film {
+    /// Waits for the first frame. The error is what is wrong with the input.
+    pub fn open(room: &Room) -> Result<Film, String> {
+        let mut input = Input::new().ok_or("a film has to come through a pipe; see --help")?;
+        let format = loop {
+            if let Some((format, used)) = Format::first(input.bytes()).map_err(meaning)? {
+                input.skip(used);
+                break format;
+            }
+            if !input.wait(None).map_err(|error| error.to_string())? {
+                return Err(String::from("over before the first frame"));
+            }
+        };
+        // Two frames are kept, and a picture of one is made.
+        let pixels = format.width as usize * format.height as usize;
+        room.take(2 * format.frame_bytes() + 3 * pixels).map_err(|error| error.to_string())?;
+
+        let frames = Frames::new(format);
+        let mut film = Film { input, frames, come: 0, seconds: 0.0, is_stopped: false, end: None };
+        while film.come == 0 {
+            film.read(None);
+            if let Some(end) = film.end {
+                return Err(format!("{end} before the first frame"));
+            }
+        }
+        Ok(film)
+    }
+
+    /// Takes what is there, or waits for more, for ever if there is no `end`. Whether that made a frame whole.
+    fn read(&mut self, end: Option<Instant>) -> bool {
+        if self.input.bytes().is_empty() {
+            match self.input.wait(end) {
+                Ok(true) => {}
+                Ok(false) => self.end = Some("over"),
+                Err(_) => self.end = Some("cut off"),
+            }
+        }
+        match self.frames.take(self.input.bytes()) {
+            Ok((used, is_whole)) => {
+                self.input.skip(used);
+                self.come += is_whole as u64;
+                is_whole
+            }
+            Err(_) => {
+                self.end = Some("broken");
+                false
+            }
+        }
+    }
+
+    fn frames_a_second(&self) -> f64 {
+        let format = self.frames.format();
+        format.frames as f64 / format.seconds as f64
+    }
+
+    /// The last frame as large as it fits in this many pixels.
+    fn fitted(&self, width: u16, height: u16) -> Picture {
+        let format = self.frames.format();
+        // Means of whole squares cost far less than the last step, which weighs light.
+        let side = (format.width / width.max(1)).max(format.height / height.max(1));
+        self.frames.picture(side).fitted(width, height)
+    }
+}
+
+fn meaning(refusal: Refusal) -> String {
+    String::from(match refusal {
+        Refusal::NotAFilm => "not a film in YUV4MPEG2; see --help for the command that makes one",
+        Refusal::Broken => "broken film",
+        Refusal::Unsupported => "a film with other colours than 4:2:0 or 4:4:4 in 8 bits; give ffmpeg -pix_fmt yuv420p",
+    })
+}
+
+impl Scene for Film {
+    fn title(&self) -> (&str, String) {
+        let format = self.frames.format();
+        let seconds = self.seconds as u64;
+        let end = self.end.map_or(String::new(), |end| format!(", {end}"));
+        ("film", format!("{}:{:02}{end}  {} x {}", seconds / 60, seconds % 60, format.width, format.height))
+    }
+
+    fn hints(&self) -> &'static [(&'static str, &'static str)] {
+        &[("space", "stop")]
+    }
+
+    fn advance(&mut self, seconds: f32) -> bool {
+        if self.is_stopped || self.end.is_some() {
+            return false;
+        }
+
+        self.seconds += seconds as f64;
+        let due = (self.seconds * self.frames_a_second()) as u64 + 1;
+        let end = Instant::now() + PATIENCE;
+        let mut is_new = false;
+        while self.come < due && self.end.is_none() && Instant::now() < end {
+            is_new |= self.read(Some(end));
+        }
+        is_new || self.end.is_some()
+    }
+
+    fn next_change(&self) -> Option<Duration> {
+        if self.is_stopped || self.end.is_some() {
+            return None;
+        }
+        Some(Duration::from_secs_f64((self.come as f64 / self.frames_a_second() - self.seconds).max(0.0)))
+    }
+
+    fn take(&mut self, event: Event) -> bool {
+        if event == Event::Key(b' ') {
+            self.is_stopped = !self.is_stopped;
+        }
+        false
+    }
+
+    fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+        look.cells(&self.picture(2 * columns, 4 * rows, columns, rows))
+    }
+
+    /// Without the empty room around it.
+    fn print(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+        look.cells(&self.fitted(2 * columns, 4 * rows))
+    }
+
+    fn picture(&mut self, width: u16, height: u16, _columns: u16, _rows: u16) -> Picture {
+        centred(&self.fitted(width, height), width, height)
+    }
+}

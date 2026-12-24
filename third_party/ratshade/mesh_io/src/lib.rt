@@ -1,0 +1,15 @@
+//! GLB, OBJ and STL models as triangles.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod glb;
+mod json;
+mod obj;
+mod stl;
+mod types;
+
+pub use glb::parse_glb;
+pub use obj::parse_obj;
+pub use stl::parse_stl;
+pub use types::{Mesh, ParseError, Vec3};

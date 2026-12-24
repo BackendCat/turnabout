@@ -1,0 +1,40 @@
+//! PNG and JPEG images as pixels.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod inflate;
+mod jpeg;
+mod png;
+mod types;
+
+pub use inflate::decompress_gzip;
+pub use inflate::zlib_decompress as decompress_zlib;
+pub use jpeg::decode_jpeg;
+pub use png::decode_png;
+pub use types::{DecodeError, Image};
+
+use room::Room;
+
+/// Decodes a PNG or JPEG byte slice into tightly packed RGBA8 pixels (row 0 = top).
+/// The pixels stay counted in `room`, and what decoding needs besides is given back.
+pub fn decode_image(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
+    ensures valid { (img : _) → result ≡ Ok img → specs.valid_image img }
+{
+    if bytes.len() >= 8
+        && bytes[0] == 0x89
+        && bytes[1] == b'P'
+        && bytes[2] == b'N'
+        && bytes[3] == b'G'
+        && bytes[4] == 0x0d
+        && bytes[5] == 0x0a
+        && bytes[6] == 0x1a
+        && bytes[7] == 0x0a
+    {
+        decode_png(bytes, room)
+    } else if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8 {
+        decode_jpeg(bytes, room)
+    } else {
+        Err(DecodeError::InvalidFormat)
+    }
+}

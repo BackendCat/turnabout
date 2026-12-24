@@ -1,0 +1,42 @@
+use crate::Turn;
+use raisedot::{Picture, Rgb};
+
+const RED: Rgb = Rgb { red: 255, green: 0, blue: 0 };
+const BLUE: Rgb = Rgb { red: 0, green: 0, blue: 255 };
+
+#[test]
+#[partial]
+fn orientation_six_turns_the_stored_left_side_up() {
+    let mut stored = Picture::new(2, 1, RED);
+    stored.put(1, 0, BLUE);
+
+    let upright = Turn::from_exif(6).applied(&stored);
+
+    assert_eq!((upright.width(), upright.height()), (1, 2));
+    assert!(upright.at(0, 0) == RED && upright.at(0, 1) == BLUE);
+}
+
+/// The start of a JPEG whose notes hold one entry: this orientation.
+fn jpeg_with(orientation: u8) -> [u8; 38] {
+    [
+        0xff, 0xd8, 0xff, 0xe1, 0, 34, b'E', b'x', b'i', b'f', 0, 0, b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0,
+        1, 0, orientation, 0, 0, 0, 0, 0, 0,
+    ]
+}
+
+#[test]
+#[partial]
+fn a_jpeg_says_how_the_camera_was_held() {
+    assert!(Turn::of_jpeg(&jpeg_with(6)) == Turn::from_exif(6));
+    assert!(Turn::of_jpeg(&jpeg_with(1)) == Turn::NONE);
+}
+
+#[test]
+#[partial]
+fn a_jpeg_that_stops_anywhere_means_no_turn_or_the_right_one() {
+    let file = jpeg_with(8);
+    for length in 0..file.len() {
+        let turn = Turn::of_jpeg(&file[..length]);
+        assert!(turn == Turn::NONE || turn == Turn::from_exif(8));
+    }
+}

@@ -1,0 +1,29 @@
+@startuml way
+!include _style.puml
+skinparam ranksep 34
+skinparam nodesep 30
+
+rectangle "<b>ffmpeg</b>\n$dim("another program")" as ffmpeg
+rectangle "<b>open</b>\n$dim("one reader for each format")" as Open
+rectangle "<b>Lightbox</b>\n$dim("moves over a photo")" as Lightbox
+rectangle "<b>Turntable</b>\n$dim("turns a model")" as Turntable
+rectangle "<b>Film</b>\n$dim("shows the frame that is due")" as Film
+rectangle "<b>raisedot</b>\n$dim("pictures as cells,")\n$dim("only the changed ones")" as Raisedot
+rectangle "<b>pixels</b>\n$dim("pictures as images")" as Pixels
+rectangle "<b>Stage</b>\n$dim("30 times a second: wait, listen, show")" as Stage
+rectangle "<b>keys</b>\n$dim("what was pressed or dragged")" as Keys
+rectangle "<b>Your terminal</b>" as Terminal
+
+Open --> Lightbox : photo
+Open --> Turntable : model
+ffmpeg --> Film : frames
+Lightbox --> Stage
+Turntable --> Stage
+Film --> Stage
+Stage --> Raisedot : blocks, dots,\nascii, lines
+Stage --> Pixels : pixels
+Raisedot --> Terminal
+Pixels --> Terminal
+Terminal --> Keys : bytes
+Keys --> Stage : drag, wheel, m, q ...
+@enduml

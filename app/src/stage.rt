@@ -1,0 +1,311 @@
+//! The loop that shows something, listens, and shows it again.
+
+use crate::look::Look;
+use crate::terminal::{self, Session, Size, Woken};
+use keys::{Event, first_event};
+use pixels::Projector;
+use raisedot::{Frame, Picture, Rgb, Screen};
+use room::{Room, TooLarge};
+use std::signal::Signal;
+use std::time::{Duration, Instant};
+
+/// Something that can be looked at from more than one side.
+pub trait Scene {
+    /// The file's name, and what there is to say of it.
+    fn title(&self) -> (&str, String);
+
+    /// What the mouse and the keys do, as pairs of a key and its effect.
+    fn hints(&self) -> &'static [(&'static str, &'static str)];
+
+    /// Lets time pass. Whether that changes what is seen.
+    fn advance(&mut self, seconds: f32) -> bool;
+
+    /// How long until time changes what is seen. `None` if it does not.
+    fn next_change(&self) -> Option<Duration>;
+
+    /// An event that the stage has no use for. Whether it changes what is seen.
+    fn take(&mut self, event: Event) -> bool;
+
+    /// As it looks in this many cells.
+    fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame;
+
+    /// As it is printed between other lines, in this many cells at most.
+    fn print(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+        self.frame(look, columns, rows)
+    }
+
+    /// As it looks in this many pixels, which cover this many cells.
+    fn picture(&mut self, width: u16, height: u16, columns: u16, rows: u16) -> Picture;
+}
+
+/// The picture in the middle of a larger one, which is black around it.
+pub fn centred(picture: &Picture, width: u16, height: u16) -> Picture {
+    let (left, top) = ((width as i32 - picture.width()) / 2, (height as i32 - picture.height()) / 2);
+    picture.cropped(-left, -top, width, height)
+}
+
+/// What a cell takes in the samples of a model, eight pixels of it, and the frames.
+const CELL_BYTES: usize = 640;
+
+/// What an image in true pixels takes at most, with its text.
+const IMAGE_BYTES: usize = 60_000_000;
+
+/// The most columns and rows whose dots a picture can hold.
+pub const MOST_CELLS: (u16, u16) = (u16::MAX / 2, u16::MAX / 4);
+
+/// What a view of this many cells takes.
+pub fn view_bytes(columns: u16, rows: u16) -> usize {
+    IMAGE_BYTES + columns as usize * rows as usize * CELL_BYTES
+}
+
+const FRAME: Duration = Duration::from_millis(33);
+
+/// The longest side of an image in pixels. The terminal stretches it, and every byte has to go through it.
+const LARGEST_IMAGE: f32 = 800.0;
+
+/// A cell's size where the terminal does not tell.
+const USUAL_CELL: (u16, u16) = (10, 20);
+
+/// A lone Escape byte is the key only once nothing has followed it for this long. The rest of a sequence comes sooner.
+const ESCAPE_ALONE: Duration = Duration::from_millis(100);
+
+/// A sequence that is not whole by now has lost its rest.
+const UNFINISHED: Duration = Duration::from_secs(1);
+
+const ESCAPE: u8 = 0x1b;
+const CTRL_C: u8 = 3;
+const CTRL_L: u8 = 12;
+
+const NAME: Rgb = Rgb { red: 236, green: 158, blue: 104 };
+const KEY: Rgb = Rgb { red: 200, green: 206, blue: 220 };
+const PLAIN: Rgb = Rgb { red: 120, green: 126, blue: 142 };
+
+pub struct Stage<'a, S> {
+    scene: S,
+    look: Look,
+    /// Whether to change to pixels once the terminal says that it can.
+    prefers_pixels: bool,
+    has_pixels: bool,
+    /// The most columns and rows to use.
+    most: (u16, u16),
+    room: &'a Room,
+    /// What the view of the last size took of the room.
+    taken: usize,
+    screen: Screen,
+    projector: Projector,
+    has_image: bool,
+    /// Whether what is seen has changed since the last frame.
+    is_stale: bool,
+    is_done: bool,
+}
+
+impl<'a, S: Scene> Stage<'a, S> {
+    pub fn new(
+        scene: S,
+        look: Look,
+        prefers_pixels: bool,
+        most: Option<(u16, u16)>,
+        room: &'a Room,
+    ) -> Stage<'a, S> {
+        Stage {
+            scene,
+            look,
+            prefers_pixels,
+            has_pixels: look == Look::Pixels,
+            most: most.unwrap_or(MOST_CELLS),
+            room,
+            taken: 0,
+            screen: Screen::new(),
+            projector: Projector::new(0),
+            has_image: false,
+            is_stale: true,
+            is_done: false,
+        }
+    }
+
+    /// Runs until the user or a signal ends it.
+    pub fn run(mut self) -> Result<Option<Signal>, String> {
+        let mut size = self.size();
+        // Before the terminal is touched: a window can be too large from the start.
+        self.make_room(size).map_err(|error| error.to_string())?;
+        let mut session = Session::start().map_err(|error| error.to_string())?;
+        session.send(pixels::QUESTION);
+
+        let mut unread = Unread { bytes: Vec::new(), since: Instant::now() };
+        let mut last = Instant::now();
+        let mut next_frame = last;
+        while !self.is_done {
+            let now = Instant::now();
+            let is_changed = self.scene.advance((now - last).as_secs_f32());
+            last = now;
+            self.is_stale = self.is_stale || is_changed;
+            let new_size = self.size();
+            if new_size != size {
+                size = new_size;
+                self.make_room(size).map_err(|error| error.to_string())?;
+                self.is_stale = true;
+            }
+            if self.is_stale && session.is_idle() && now >= next_frame {
+                session.send(&self.drawn(size));
+                self.is_stale = false;
+                next_frame = now + FRAME;
+            }
+
+            // If nothing moves by itself, there is no hurry. A frame that is still on its way wakes the wait by itself.
+            let mut wait = Duration::from_secs(1);
+            let change = if self.is_stale { Some(Duration::ZERO) } else { self.scene.next_change() };
+            if let Some(change) = change && session.is_idle() {
+                wait = wait.min(change.max(next_frame.saturating_duration_since(Instant::now())));
+            }
+            if let Some(end) = unread.end() {
+                wait = wait.min(end.saturating_duration_since(Instant::now()));
+            }
+            let was_empty = unread.bytes.is_empty();
+            // Rounded up, or the last part of a millisecond would be spent in asking again and again.
+            let woken = session.wait(wait.as_micros().div_ceil(1000) as u32, &mut unread.bytes);
+            if was_empty {
+                unread.since = Instant::now();
+            }
+            match woken.map_err(|error| error.to_string())? {
+                Woken::ToGoOn => {}
+                Woken::Resized => {
+                    // Also when the size is the same again: what lay outside for a moment is gone.
+                    self.screen.forget();
+                    self.is_stale = true;
+                }
+                Woken::ToLeave(signal) => return Ok(Some(signal)),
+            }
+            self.answer(&mut unread);
+        }
+        Ok(None)
+    }
+
+    /// The cells to draw in, and the pixels of one cell.
+    fn size(&self) -> Size {
+        let whole = terminal::size().unwrap_or(Size { columns: 80, rows: 24, width: 0, height: 0 });
+        let cell = |pixels: u16, cells: u16, usual: u16| if pixels < cells { usual } else { pixels / cells };
+        Size {
+            columns: whole.columns.min(self.most.0),
+            rows: whole.rows.min(self.most.1),
+            width: cell(whole.width, whole.columns, USUAL_CELL.0),
+            height: cell(whole.height, whole.rows, USUAL_CELL.1),
+        }
+    }
+
+    fn make_room(&mut self, size: Size) -> Result<(), TooLarge> {
+        self.room.give(self.taken);
+        self.taken = 0;
+        let needed = view_bytes(size.columns, size.rows);
+        self.room.take(needed)?;
+        self.taken = needed;
+        Ok(())
+    }
+
+    /// The text that shows the scene now. The last row is for the title and the keys.
+    fn drawn(&mut self, size: Size) -> String {
+        let rows = size.rows.max(2) - 1;
+        let mut frame = Frame::new(size.columns, size.rows);
+        self.write_title(&mut frame, rows);
+        if self.look != Look::Pixels {
+            frame.paste(0, 0, &self.scene.frame(self.look, size.columns, rows));
+            let mut text = if self.has_image { self.projector.remove() } else { String::new() };
+            self.has_image = false;
+            text.push_str(&self.screen.show(frame));
+            return text;
+        }
+
+        let (width, height) = (size.columns as f32 * size.width as f32, rows as f32 * size.height as f32);
+        let scale = (LARGEST_IMAGE / width.max(height)).min(1.0);
+        let side = |pixels: f32| ((pixels * scale) as u16).max(1);
+        let picture = self.scene.picture(side(width), side(height), size.columns, rows);
+        let mut text = self.screen.show(frame);
+        text.push_str("\x1b[H");
+        text.push_str(&self.projector.show(&picture, size.columns, rows));
+        self.has_image = true;
+        text
+    }
+
+    /// How to leave, the name, and as many of the keys and the facts as there is room for. A key and its effect stay together.
+    fn write_title(&self, frame: &mut Frame, row: u16) {
+        let (name, facts) = self.scene.title();
+        let mut column = 1;
+        let mut add = |words: &[(&str, Rgb)]| {
+            let width: usize = words.iter().map(|(text, _)| text.chars().count() + 1).sum();
+            if column as usize + width > frame.columns() as usize {
+                return;
+            }
+            for (text, ink) in words {
+                frame.write(column, row, text, Some(*ink));
+                column += text.chars().count() as u16 + 1;
+            }
+            column += 1;
+        };
+        add(&[("q", KEY), ("leave", PLAIN)]);
+        add(&[(name, NAME)]);
+        for (key, effect) in self.scene.hints() {
+            add(&[(key, KEY), (effect, PLAIN)]);
+        }
+        add(&[("m", KEY), (self.look.name(), PLAIN)]);
+        add(&[(&facts, PLAIN)]);
+    }
+
+    /// Takes the whole events out of `unread`, and what is left of one that will not become whole.
+    fn answer(&mut self, unread: &mut Unread) {
+        while let Some((event, used)) = first_event(&unread.bytes) {
+            unread.bytes.drain(..used);
+            unread.since = Instant::now();
+            self.take(event);
+        }
+        if unread.end().is_some_and(|end| Instant::now() >= end) {
+            if unread.bytes == [ESCAPE] {
+                self.take(Event::Escape);
+            }
+            unread.bytes.clear();
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Key(b'q') | Event::Key(CTRL_C) | Event::Escape => self.is_done = true,
+            Event::Key(CTRL_L) => {
+                self.screen.forget();
+                self.is_stale = true;
+            }
+            Event::Key(b'm') => {
+                let next = self.look.next();
+                self.change_look(if next == Look::Pixels && !self.has_pixels { next.next() } else { next });
+            }
+            Event::Graphics => {
+                self.has_pixels = true;
+                if self.prefers_pixels {
+                    self.change_look(Look::Pixels);
+                }
+            }
+            event => {
+                let is_changed = self.scene.take(event);
+                self.is_stale = self.is_stale || is_changed;
+            }
+        }
+    }
+
+    fn change_look(&mut self, look: Look) {
+        self.look = look;
+        self.is_stale = true;
+    }
+}
+
+/// The start of a sequence whose rest has not come yet.
+struct Unread {
+    bytes: Vec<u8>,
+    since: Instant,
+}
+
+impl Unread {
+    /// When to stop waiting for the rest, if there is a start.
+    fn end(&self) -> Option<Instant> {
+        if self.bytes.is_empty() {
+            return None;
+        }
+        Some(self.since + if self.bytes == [ESCAPE] { ESCAPE_ALONE } else { UNFINISHED })
+    }
+}

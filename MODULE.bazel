@@ -1,0 +1,18 @@
+"""Shows photos, turning 3D models and films in the terminal."""
+
+module(
+    name = "turnabout",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".cache/upstream/rattle",  # .bazelrc has this path too.
+)
+
+bazel_dep(name = "raisedot")
+local_path_override(
+    module_name = "raisedot",
+    path = ".cache/raisedot",
+)

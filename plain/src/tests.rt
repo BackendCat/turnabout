@@ -1,0 +1,25 @@
+use crate::plain;
+
+#[test]
+#[partial]
+fn letters_of_one_column_stay() {
+    for text in ["lake (2).jpg", "Größe–№3.obj", "озеро, ёлка.png", "Ωmega"] {
+        assert_eq!(plain(text.as_bytes()), text);
+    }
+}
+
+#[test]
+#[partial]
+fn all_others_are_spelled() {
+    let cases: [(&[u8], &str); 6] = [
+        ("\u{6e56}.jpg".as_bytes(), "\\u{6e56}.jpg"),
+        ("e\u{301}".as_bytes(), "e\\u{301}"),
+        (b"\x1b[2J\n", "\\u{1b}[2J\\u{a}"),
+        (b"\x7f\xc2\x9b", "\\u{7f}\\u{9b}"),
+        (b"a\xffb", "a\\u{fffd}b"),
+        ("\u{1f600}\u{200b}".as_bytes(), "\\u{1f600}\\u{200b}"),
+    ];
+    for (text, shown) in cases {
+        assert_eq!(plain(text), shown);
+    }
+}

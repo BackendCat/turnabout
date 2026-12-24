@@ -1,0 +1,19 @@
+from Prim.Native.Nat use suc, zero
+from Rattle.mesh_io.types use types-Mesh, types-Triangle
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+
+abbrev pub valid_triangle : ℕ → types-Triangle → Type 0
+valid_triangle n t = (t.i0 < n) × (t.i1 < n) × (t.i2 < n)
+
+abbrev pub all_valid_tris : ℕ → List types-Triangle → Type 0
+all_valid_tris n tris =
+  (i : ℕ) → (t : types-Triangle) → get_elem? tris i ≡ Some t → valid_triangle n t
+
+abbrev pub valid_mesh : types-Mesh → Type 0
+valid_mesh m =
+  (length m.normals ≡ length m.positions)
+  × all_valid_tris (length m.positions) m.triangles

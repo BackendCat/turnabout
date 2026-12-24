@@ -1,0 +1,70 @@
+//! How much memory the program may still take. A few bytes of a file can ask for gigabytes, and so can a huge window, so the
+//! sizes are counted here before the memory is asked for. What the heap refuses later ends a program at once, with the
+//! terminal as it is then.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+use std::fmt::{self, Display, Formatter};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// In bytes, for a file with all that is made from it and for the view together.
+pub const LIMIT: usize = 1_000_000_000;
+
+/// Below this many bytes only the count is checked, since asking the system takes time.
+const MUCH: usize = 1_000_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TooLarge {
+    needed: usize,
+    /// `None` if the system has less than the limit.
+    limit: Option<usize>,
+}
+
+impl Display for TooLarge {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        let megabytes = |bytes: usize| bytes.div_ceil(1_000_000);
+        write!(formatter, "too large: it needs at least {} MB of memory, and ", megabytes(self.needed))?;
+        match self.limit {
+            Some(limit) => write!(formatter, "the limit is {} MB", megabytes(limit)),
+            None => write!(formatter, "the system does not give that much"),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Room {
+    limit: usize,
+    taken: AtomicUsize,
+}
+
+impl Room {
+    pub fn new(limit: usize) -> Room {
+        Room { limit, taken: AtomicUsize::new(0) }
+    }
+
+    pub fn take(&self, bytes: usize) -> Result<(), TooLarge> {
+        // The count itself must not run over.
+        if bytes > self.limit {
+            return Err(TooLarge { needed: bytes, limit: Some(self.limit) });
+        }
+
+        let needed = self.taken.fetch_add(bytes, Ordering::Relaxed).saturating_add(bytes);
+        let is_refused = bytes >= MUCH && Vec::<u8>::new().try_reserve_exact(bytes).is_err();
+        if needed <= self.limit && !is_refused {
+            return Ok(());
+        }
+        self.give(bytes);
+        Err(TooLarge { needed, limit: if is_refused { None } else { Some(self.limit) } })
+    }
+
+    /// Room for this many things of one size.
+    pub fn take_all(&self, count: usize, size: usize) -> Result<(), TooLarge> {
+        self.take(count.saturating_mul(size))
+    }
+
+    /// What was taken before is free again.
+    pub fn give(&self, bytes: usize) {
+        self.taken.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
