@@ -7,6 +7,7 @@ use keys::Event;
 use pixels::Projector;
 use raisedot::{Frame, Picture, Rgb, Screen};
 use room::{Room, TooLarge};
+use std::ops::RangeInclusive;
 use std::signal::Signal;
 use std::time::{Duration, Instant};
 
@@ -38,22 +39,62 @@ pub trait Scene {
     fn take(&mut self, event: Event) -> bool;
 
     /// As it looks in this many cells. Whatever can take long asks `goes_on` all the time, and stops where it is after a no.
-    fn frame(&mut self, look: Look, columns: u16, rows: u16, goes_on: &mut dyn FnMut() -> bool) -> Frame;
+    fn frame(&mut self, look: Look, cells: Cells, goes_on: &mut dyn FnMut() -> bool) -> Frame;
 
     /// As it is printed between other lines, in this many cells at most.
-    fn print(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
-        self.frame(look, columns, rows, &mut || true)
+    fn print(&mut self, look: Look, cells: Cells) -> Frame {
+        self.frame(look, cells, &mut || true)
     }
 
     /// As it looks in this many pixels, which cover this many cells.
-    fn picture(
-        &mut self,
-        width: u16,
-        height: u16,
-        columns: u16,
-        rows: u16,
-        goes_on: &mut dyn FnMut() -> bool,
-    ) -> Picture;
+    fn picture(&mut self, width: u16, height: u16, cells: Cells, goes_on: &mut dyn FnMut() -> bool) -> Picture;
+}
+
+/// The cells that a picture is for. It has two by four pixels for each.
+#[derive(Clone, Copy)]
+pub struct Cells {
+    pub columns: u16,
+    pub rows: u16,
+    /// How high such a pixel is, in its width.
+    pub stretch: f32,
+}
+
+/// Most fonts have cells of about 1 by 2, and nobody sees the difference. Pictures for these stay as sharp as they are.
+const USUAL_STRETCH: RangeInclusive<f32> = 0.875..=1.15;
+
+impl Cells {
+    /// `cell` is the size of one in pixels.
+    pub fn new(columns: u16, rows: u16, cell: (u16, u16)) -> Cells {
+        let stretch = cell.1 as f32 / (2.0 * cell.0 as f32);
+        let stretch = if USUAL_STRETCH.contains(&stretch) { 1.0 } else { stretch.clamp(0.5, 2.0) };
+        Cells { columns, rows, stretch }
+    }
+
+    /// The pixels of a picture for them.
+    pub fn pixels(self) -> (u16, u16) {
+        (2 * self.columns, 4 * self.rows)
+    }
+
+    /// The size of a picture with the same shape and square pixels, which has at least as many.
+    pub fn square_pixels(self) -> (u16, u16) {
+        let (width, height) = self.pixels();
+        if self.stretch < 1.0 {
+            ((width as f32 / self.stretch) as u16, height)
+        } else {
+            (width, (height as f32 * self.stretch) as u16)
+        }
+    }
+
+    /// The picture as large as it fits into this many of their pixels.
+    pub fn fitted(self, picture: &Picture, width: u16, height: u16) -> Picture {
+        if self.stretch == 1.0 {
+            return picture.fitted(width, height);
+        }
+        let (own_width, own_height) = (picture.width() as f32, picture.height() as f32 / self.stretch);
+        let scale = (width as f32 / own_width).min(height as f32 / own_height);
+        let side = |own: f32, most: u16| ((own * scale + 0.5) as u16).clamp(1, most.max(1));
+        picture.scaled(side(own_width, width), side(own_height, height))
+    }
 }
 
 /// The picture in the middle of a larger one, which is black around it.
@@ -71,9 +112,10 @@ const IMAGE_BYTES: usize = 60_000_000;
 /// The most columns and rows whose dots a picture can hold.
 pub const MOST_CELLS: (u16, u16) = (u16::MAX / 2, u16::MAX / 4);
 
-/// What a view of this many cells takes.
-pub fn view_bytes(columns: u16, rows: u16) -> usize {
-    IMAGE_BYTES + columns as usize * rows as usize * CELL_BYTES
+/// What a view of these cells takes.
+pub fn view_bytes(cells: Cells) -> usize {
+    let larger = cells.stretch.max(1.0 / cells.stretch);
+    IMAGE_BYTES + cells.columns as usize * cells.rows as usize * CELL_BYTES * larger.ceil() as usize
 }
 
 const FRAME: Duration = Duration::from_millis(33);
@@ -82,7 +124,7 @@ const FRAME: Duration = Duration::from_millis(33);
 const LARGEST_IMAGE: f32 = 800.0;
 
 /// A cell's size where the terminal does not tell.
-const USUAL_CELL: (u16, u16) = (10, 20);
+pub const USUAL_CELL: (u16, u16) = (10, 20);
 
 const CTRL_C: u8 = 3;
 const CTRL_L: u8 = 12;
@@ -199,19 +241,19 @@ impl<'a, S: Scene> Stage<'a, S> {
     /// The cells to draw in, and the pixels of one cell.
     fn size(&self) -> Size {
         let whole = terminal::size().unwrap_or(Size { columns: 80, rows: 24, width: 0, height: 0 });
-        let cell = |pixels: u16, cells: u16, usual: u16| if pixels < cells { usual } else { pixels / cells };
+        let cell = cell_of(whole);
         Size {
             columns: whole.columns.min(self.most.0),
             rows: whole.rows.min(self.most.1),
-            width: cell(whole.width, whole.columns, USUAL_CELL.0),
-            height: cell(whole.height, whole.rows, USUAL_CELL.1),
+            width: cell.0,
+            height: cell.1,
         }
     }
 
     fn make_room(&mut self, size: Size) -> Result<(), TooLarge> {
         self.room.give(self.taken);
         self.taken = 0;
-        let needed = view_bytes(size.columns, size.rows);
+        let needed = view_bytes(Cells::new(size.columns, size.rows, (size.width, size.height)));
         self.room.take(needed)?;
         self.taken = needed;
         Ok(())
@@ -221,13 +263,14 @@ impl<'a, S: Scene> Stage<'a, S> {
     /// keys.
     fn drawn(&mut self, size: Size, watch: &mut Watch) -> Option<String> {
         let rows = size.rows.max(2) - 1;
+        let cells = Cells::new(size.columns, rows, (size.width, size.height));
         let mut frame = Frame::new(size.columns, size.rows);
         if self.look != Look::Pixels {
-            let cells = self.scene.frame(self.look, size.columns, rows, &mut || watch.goes_on());
+            let picture = self.scene.frame(self.look, cells, &mut || watch.goes_on());
             if watch.is_over {
                 return None;
             }
-            frame.paste(0, 0, &cells);
+            frame.paste(0, 0, &picture);
             self.write_title(&mut frame, rows);
             let mut text = if self.has_image { self.projector.remove() } else { String::new() };
             self.has_image = false;
@@ -238,7 +281,7 @@ impl<'a, S: Scene> Stage<'a, S> {
         let (width, height) = (size.columns as f32 * size.width as f32, rows as f32 * size.height as f32);
         let scale = (LARGEST_IMAGE / width.max(height)).min(1.0);
         let side = |pixels: f32| ((pixels * scale) as u16).max(1);
-        let picture = self.scene.picture(side(width), side(height), size.columns, rows, &mut || watch.goes_on());
+        let picture = self.scene.picture(side(width), side(height), cells, &mut || watch.goes_on());
         if watch.is_over {
             return None;
         }
@@ -315,6 +358,12 @@ impl<'a, S: Scene> Stage<'a, S> {
         self.look = look;
         self.is_stale = true;
     }
+}
+
+/// The size of a cell in pixels.
+pub fn cell_of(window: Size) -> (u16, u16) {
+    let side = |pixels: u16, cells: u16, usual: u16| if pixels < cells { usual } else { pixels / cells };
+    (side(window.width, window.columns, USUAL_CELL.0), side(window.height, window.rows, USUAL_CELL.1))
 }
 
 /// Whether an event ends the program.

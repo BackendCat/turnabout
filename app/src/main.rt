@@ -20,7 +20,7 @@ use open::{Opened, open};
 use raisedot::one_column;
 use room::Room;
 use solid::knot;
-use stage::{MOST_CELLS, Scene, Stage, view_bytes};
+use stage::{Cells, MOST_CELLS, Scene, Stage, USUAL_CELL, cell_of, view_bytes};
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, IsTerminal};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -185,7 +185,8 @@ fn show(mut scene: impl Scene, is_photo: bool, request: &Request, room: &Room) -
     let look = request.look.unwrap_or(Look::Blocks);
     if request.is_printed {
         let (columns, rows) = request.size.unwrap_or_else(room_above_prompt);
-        room.take(view_bytes(columns, rows)).map_err(|error| error.to_string())?;
+        let cells = Cells::new(columns, rows, terminal::size().map_or(USUAL_CELL, cell_of));
+        room.take(view_bytes(cells)).map_err(|error| error.to_string())?;
         if !scene.is_ready()? {
             let signals = terminal::signals().map_err(|error| error.to_string())?;
             while !scene.is_ready()? {
@@ -195,7 +196,7 @@ fn show(mut scene: impl Scene, is_photo: bool, request: &Request, room: &Room) -
                 }
             }
         }
-        return printed(&scene.print(look, columns, rows).render());
+        return printed(&scene.print(look, cells).render());
     }
 
     // Pixels cost far more bytes than cells, which a turning model would send thirty times a second.

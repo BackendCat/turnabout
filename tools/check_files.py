@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageOps
 
 from capture import BLOCKS, Terminal
+from check_redraw import Run
 from glb import write_glb
 
 PROGRAM = os.path.abspath(sys.argv[1])
@@ -188,6 +189,33 @@ def check_models():
     print("triangles, strips and fans are shown in any size, and what is not read is named")
 
 
+def check_cells():
+    """A square stays one, whatever shape the cells of the terminal have."""
+    Image.new("RGB", (400, 400), (250, 250, 250)).save("square.png")
+    write_glb("square.glb", [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [0, 1, 2, 0, 2, 3])
+    with open("square.y4m", "wb") as film:
+        film.write(b"YUV4MPEG2 W400 H400 F25:1 C420jpeg\nFRAME\n" + b"\xeb" * 160_000 + b"\x80" * 80_000)
+    # The model is seen from the side, so its shape is the one in the first cells.
+    shapes = {"square.png": 1, "square.y4m": 1}
+    for cell in [(10, 20), (10, 12), (10, 30), (8, 18), (0, 0)]:
+        for name, look in [("square.png", "blocks"), ("square.glb", "lines"), ("square.y4m", "blocks")]:
+            run = Run(["/bin/sh", "-c", f'exec "$0" --as {look} {"- <" if name.endswith("y4m") else ""} {name}', PROGRAM], (80, 41), cell)
+            try:
+                run.watch(0.8)
+                run.press(b" r")
+                lit = [(y, x) for y, row in enumerate(run.terminal.cells[:-1]) for x, (symbol, ink, paper) in enumerate(row)
+                       if max((paper or (0,)) + (ink if symbol != " " else (0,))) > 60]
+                check(lit, f"{name} is not shown in cells of {cell}")
+                width, height = (max(place[i] for place in lit) - min(place[i] for place in lit) + 1 for i in (1, 0))
+                shape = width * (cell[0] or 10) / (height * (cell[1] or 20))
+                wanted = shapes.setdefault(name, shape)
+                check(abs(shape / wanted - 1) < 0.12, f"{name} is {width} by {height} cells of {cell}")
+                run.leave()
+            finally:
+                run.stop()
+    print("a square is one in cells of any shape")
+
+
 def seeds():
     """Files to damage, each with the end of its name."""
     photo = Image.linear_gradient("L").resize((90, 60)).convert("RGB")
@@ -262,4 +290,5 @@ if __name__ == "__main__":
         os.chdir(folder)
         check_photos()
         check_models()
+        check_cells()
         check_damaged()

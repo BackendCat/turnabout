@@ -1,10 +1,11 @@
 //! A model on a turntable: it turns by itself until a hand takes it.
 
 use crate::look::Look;
-use crate::stage::Scene;
+use crate::stage::{Cells, Scene};
 use keys::Event;
 use raisedot::{Canvas, Frame, Picture};
 use solid::{Behind, Camera, Model, View, render_while};
+use std::f32::consts::TAU;
 use std::time::Duration;
 
 /// Radians a second.
@@ -43,8 +44,13 @@ impl Turntable {
         Turntable { name, model, camera: Camera::START, is_turning: true, push: 0.0, held_at: None, is_partial: false }
     }
 
+    /// Within a full turn: after days, a sum would be too large for small steps to change it.
+    fn turn(&mut self, yaw: f32) {
+        self.camera.yaw = (self.camera.yaw + yaw) % TAU;
+    }
+
     fn nudge(&mut self, yaw: f32, pitch: f32) {
-        self.camera.yaw += yaw;
+        self.turn(yaw);
         self.camera.pitch = (self.camera.pitch + pitch).clamp(-STEEPEST, STEEPEST);
     }
 
@@ -79,7 +85,7 @@ impl Scene for Turntable {
         }
 
         let own = if self.is_turning { OWN_SPEED } else { 0.0 };
-        self.camera.yaw += (own + self.push) * seconds;
+        self.turn((own + self.push) * seconds);
         self.push *= COASTING.powf(seconds);
         if self.push.abs() < STANDSTILL {
             self.push = 0.0;
@@ -126,35 +132,36 @@ impl Scene for Turntable {
         true
     }
 
-    fn frame(&mut self, look: Look, columns: u16, rows: u16, goes_on: &mut dyn FnMut() -> bool) -> Frame {
+    fn frame(&mut self, look: Look, cells: Cells, goes_on: &mut dyn FnMut() -> bool) -> Frame {
         // Dots and letters would show the faint light of the room as noise.
         let behind = if look == Look::Blocks { Behind::Room } else { Behind::Nothing };
-        let view = self.view(2 * columns, 4 * rows, behind, goes_on);
+        // The camera knows square pixels only.
+        let (width, height) = cells.square_pixels();
+        let view = self.view(width, height, behind, goes_on);
+        let (width, height) = cells.pixels();
+        let squeezed = if cells.stretch == 1.0 { None } else { Some(view.picture.scaled(width, height)) };
+        let picture = squeezed.as_ref().unwrap_or(&view.picture);
         if look != Look::Lines {
-            return look.cells(&view.picture);
+            return look.cells(picture);
         }
 
-        let mut canvas = Canvas::new(columns, rows);
+        let mut canvas = Canvas::new(cells.columns, cells.rows);
         let lines = view.lines_while(&self.model, self.camera, goes_on);
         self.is_partial = self.is_partial || lines.is_err();
         let (Ok(lines) | Err(lines)) = lines;
+        let place = |(x, y): (i32, i32)| {
+            ((x as f32 * cells.stretch.min(1.0)) as i32, (y as f32 / cells.stretch.max(1.0)) as i32)
+        };
         for (start, end) in lines {
-            canvas.line(start, end);
+            canvas.line(place(start), place(end));
         }
-        let mut frame = Frame::new(columns, rows);
+        let mut frame = Frame::new(cells.columns, cells.rows);
         frame.draw(&canvas, None);
-        frame.tint(&view.picture);
+        frame.tint(picture);
         frame
     }
 
-    fn picture(
-        &mut self,
-        width: u16,
-        height: u16,
-        _columns: u16,
-        _rows: u16,
-        goes_on: &mut dyn FnMut() -> bool,
-    ) -> Picture {
+    fn picture(&mut self, width: u16, height: u16, _cells: Cells, goes_on: &mut dyn FnMut() -> bool) -> Picture {
         self.view(width, height, Behind::Room, goes_on).into_picture()
     }
 }

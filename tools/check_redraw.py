@@ -20,7 +20,9 @@ SECOND_SCREEN = 1049
 
 
 class Run:
-    def __init__(self, command, size):
+    def __init__(self, command, size, cell=(0, 0)):
+        """`cell` is the size of a cell in pixels, as a terminal tells it. 0 is what one says that does not know."""
+        self.cell = cell
         self.child, self.host = pty.fork()
         if self.child == 0:
             time.sleep(0.2)
@@ -31,7 +33,7 @@ class Run:
 
     def resize(self, size):
         self.terminal = Terminal(*size)
-        fcntl.ioctl(self.host, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
+        fcntl.ioctl(self.host, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], size[0] * self.cell[0], size[1] * self.cell[1]))
 
     def watch(self, seconds):
         end = time.time() + seconds

@@ -1,7 +1,7 @@
 //! A photo that can be moved and looked at from near.
 
 use crate::look::Look;
-use crate::stage::{Scene, centred};
+use crate::stage::{Cells, Scene, USUAL_CELL, centred};
 use keys::Event;
 use raisedot::{Frame, Picture};
 use std::time::Duration;
@@ -21,9 +21,10 @@ pub struct Lightbox {
     /// At 1 the whole photo is seen.
     zoom: f32,
     held_at: Option<(u16, u16)>,
-    /// How many cells the photo was last given, and how large the picture in them was.
-    cells: (u16, u16),
+    /// The cells that the photo was last given, how large the picture in them was, and how high a pixel of it is in its width.
+    cells: Cells,
     view: (f32, f32),
+    stretch: f32,
 }
 
 impl Lightbox {
@@ -33,20 +34,30 @@ impl Lightbox {
             let half = last.scaled((last.width() / 2) as u16, (last.height() / 2) as u16);
             copies.push(half);
         }
-        Lightbox { name, copies, middle: (0.5, 0.5), zoom: 1.0, held_at: None, cells: (80, 24), view: (160.0, 96.0) }
+        Lightbox {
+            name,
+            copies,
+            middle: (0.5, 0.5),
+            zoom: 1.0,
+            held_at: None,
+            cells: Cells::new(80, 24, USUAL_CELL),
+            view: (160.0, 96.0),
+            stretch: 1.0,
+        }
     }
 
     /// How large the whole photo is at this zoom, if a view has this size.
     fn whole(&self, width: f32, height: f32) -> (f32, f32) {
         let photo = &self.copies[0];
         let (photo_width, photo_height) = (photo.width() as f32, photo.height() as f32);
-        let scale = (width / photo_width).min(height / photo_height) * self.zoom;
-        (photo_width * scale, photo_height * scale)
+        let scale = (width / photo_width).min(height * self.stretch / photo_height) * self.zoom;
+        (photo_width * scale, photo_height * scale / self.stretch)
     }
 
-    /// What is seen, in a picture of this size over this many cells.
-    fn view(&mut self, width: u16, height: u16, cells: (u16, u16)) -> Picture {
+    /// What is seen, in a picture of this size over these cells.
+    fn view(&mut self, width: u16, height: u16, cells: Cells, stretch: f32) -> Picture {
         self.cells = cells;
+        self.stretch = stretch;
         self.view = (width as f32, height as f32);
         let (whole_width, whole_height) = self.whole(width as f32, height as f32);
         // The part of the photo that the view shows, as shares of the photo.
@@ -55,7 +66,8 @@ impl Lightbox {
         let top = (self.middle.1 - down / 2.0).clamp(0.0, 1.0 - down);
 
         // The smallest copy that is still as fine as the view.
-        let copy = self.copies.iter().rev().find(|copy| copy.width() as f32 >= whole_width).unwrap_or(&self.copies[0]);
+        let finest = whole_width / stretch.min(1.0);
+        let copy = self.copies.iter().rev().find(|copy| copy.width() as f32 >= finest).unwrap_or(&self.copies[0]);
         let (copy_width, copy_height) = (copy.width() as f32, copy.height() as f32);
         let part = copy.cropped(
             (left * copy_width) as i32,
@@ -124,7 +136,7 @@ impl Scene for Lightbox {
             Event::Drag(column, row) => {
                 if let Some((from_column, from_row)) = self.held_at {
                     let part = |from: u16, to: u16, cells: u16| (from as f32 - to as f32) / cells as f32;
-                    self.slide(part(from_column, column, self.cells.0), part(from_row, row, self.cells.1));
+                    self.slide(part(from_column, column, self.cells.columns), part(from_row, row, self.cells.rows));
                 }
                 self.held_at = Some((column, row));
             }
@@ -137,25 +149,20 @@ impl Scene for Lightbox {
         true
     }
 
-    fn frame(&mut self, look: Look, columns: u16, rows: u16, _goes_on: &mut dyn FnMut() -> bool) -> Frame {
-        look.cells(&self.view(2 * columns, 4 * rows, (columns, rows)))
+    fn frame(&mut self, look: Look, cells: Cells, _goes_on: &mut dyn FnMut() -> bool) -> Frame {
+        let (width, height) = cells.pixels();
+        look.cells(&self.view(width, height, cells, cells.stretch))
     }
 
     /// Without the empty room around it, and a small photo is not blown up.
-    fn print(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+    fn print(&mut self, look: Look, cells: Cells) -> Frame {
         let photo = &self.copies[0];
-        let width = (2 * columns).min(photo.width() as u16);
-        look.cells(&photo.fitted(width, (4 * rows).min(photo.height() as u16)))
+        let (width, height) = cells.pixels();
+        let own_height = (photo.height() as f32 / cells.stretch).ceil() as u16;
+        look.cells(&cells.fitted(photo, width.min(photo.width() as u16), height.min(own_height)))
     }
 
-    fn picture(
-        &mut self,
-        width: u16,
-        height: u16,
-        columns: u16,
-        rows: u16,
-        _goes_on: &mut dyn FnMut() -> bool,
-    ) -> Picture {
-        self.view(width, height, (columns, rows))
+    fn picture(&mut self, width: u16, height: u16, cells: Cells, _goes_on: &mut dyn FnMut() -> bool) -> Picture {
+        self.view(width, height, cells, 1.0)
     }
 }

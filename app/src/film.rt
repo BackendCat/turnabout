@@ -4,7 +4,7 @@
 use crate::ffmpeg::{self, Report};
 use crate::input::Input;
 use crate::look::Look;
-use crate::stage::{Scene, centred};
+use crate::stage::{Cells, Scene, centred};
 use child::Child;
 use keys::Event;
 use raisedot::{Frame, Picture};
@@ -214,10 +214,20 @@ impl<'a> Film<'a> {
 
     /// The last frame as large as it fits in this many pixels.
     fn fitted(&self, width: u16, height: u16) -> Picture {
+        self.reduced(width, height).fitted(width, height)
+    }
+
+    /// As large as it fits into these cells.
+    fn fitted_into(&self, cells: Cells) -> Picture {
+        let (most_across, most_down) = cells.square_pixels();
+        let (width, height) = cells.pixels();
+        cells.fitted(&self.reduced(most_across, most_down), width, height)
+    }
+
+    /// The last frame, by whole squares not much larger than this. Their means cost far less than the last step, which weighs light.
+    fn reduced(&self, width: u16, height: u16) -> Picture {
         let format = self.frames().format();
-        // Means of whole squares cost far less than the last step, which weighs light.
-        let side = (format.width / width.max(1)).max(format.height / height.max(1));
-        self.frames().picture(side).fitted(width, height)
+        self.frames().picture((format.width / width.max(1)).max(format.height / height.max(1)))
     }
 
     /// The second that is seen, or the one that a jump leads to.
@@ -379,23 +389,17 @@ impl Scene for Film<'_> {
         true
     }
 
-    fn frame(&mut self, look: Look, columns: u16, rows: u16, goes_on: &mut dyn FnMut() -> bool) -> Frame {
-        look.cells(&self.picture(2 * columns, 4 * rows, columns, rows, goes_on))
+    fn frame(&mut self, look: Look, cells: Cells, _goes_on: &mut dyn FnMut() -> bool) -> Frame {
+        let (width, height) = cells.pixels();
+        look.cells(&centred(&self.fitted_into(cells), width, height))
     }
 
     /// Without the empty room around it.
-    fn print(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
-        look.cells(&self.fitted(2 * columns, 4 * rows))
+    fn print(&mut self, look: Look, cells: Cells) -> Frame {
+        look.cells(&self.fitted_into(cells))
     }
 
-    fn picture(
-        &mut self,
-        width: u16,
-        height: u16,
-        _columns: u16,
-        _rows: u16,
-        _goes_on: &mut dyn FnMut() -> bool,
-    ) -> Picture {
+    fn picture(&mut self, width: u16, height: u16, _cells: Cells, _goes_on: &mut dyn FnMut() -> bool) -> Picture {
         centred(&self.fitted(width, height), width, height)
     }
 }
