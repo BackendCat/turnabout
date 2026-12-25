@@ -9,6 +9,7 @@ import fcntl
 import os
 import pty
 import shutil
+import select
 import signal
 import struct
 import subprocess
@@ -86,6 +87,61 @@ def check_large():
             finally:
                 run.stop()
     print("a million faces are shown in part, and each way out works within a second")
+
+
+def check_traces():
+    """In true pixels, with the mouse in use: neither stays."""
+    for name in ["lake.jpg", "donut.glb"]:
+        run = Run([PROGRAM, "--as", "pixels", os.path.join(SAMPLES, name)], (60, 20), (10, 20))
+        try:
+            wait_for(run, "leave", 5)
+            run.press(b"\x1b[<0;10;10M\x1b[<32;12;10M")
+            check(run.terminal.images, f"{name} is not shown in true pixels")
+            check(run.terminal.modes.get(1002) and run.terminal.modes.get(1006), "it does not ask for the mouse")
+            run.terminal.is_ending = True
+            check(run.leave() == 0, f"{name}: it does not end well")
+            check(not run.terminal.images, f"an image of {name} is left")
+            on = [mode for mode, is_on in run.terminal.modes.items() if is_on]
+            check(on in ([], [25]), f"these modes are still on after {name}: {on}")
+        finally:
+            run.stop()
+    print("no image is left, and the mouse is the shell's again")
+
+
+def check_quiet():
+    """What does not move costs nothing."""
+    for name in ["lake.jpg", "donut.glb"]:
+        run = Run([PROGRAM, os.path.join(SAMPLES, name)], (90, 30))
+        try:
+            wait_for(run, "leave", 5)
+            run.press(b" ")
+            run.watch(0.5)
+
+            def ticks():
+                with open(f"/proc/{run.child}/stat") as file:
+                    return sum(map(int, file.read().rsplit(")")[1].split()[11:13]))
+
+            before = ticks()
+            time.sleep(2)
+            check(ticks() - before <= 1, f"{name} takes processor time while it stands still")
+            check(not select.select([run.host], [], [], 0)[0], f"{name} is sent again while it stands still")
+            check(run.leave() == 0, f"{name}: it does not end well")
+        finally:
+            run.stop()
+    print("a picture that stands still takes no time and sends nothing")
+
+
+def check_small_windows():
+    for size in [(1, 1), (2, 1), (1, 9), (300, 1)]:
+        for look in ["blocks", "lines", "pixels"]:
+            run = Run([PROGRAM, "--as", look, os.path.join(SAMPLES, "donut.glb")], size)
+            try:
+                run.watch(0.4)
+                run.terminal.is_ending = True
+                check(run.leave() == 0, f"{look} in a window of {size}: it does not end well")
+            finally:
+                run.stop()
+    print("the smallest windows do no harm")
 
 
 def left_at_prompt(name, size, keys, answers):
@@ -167,5 +223,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         os.chdir(folder)
         check_large()
+        check_traces()
+        check_quiet()
+        check_small_windows()
         check_answers()
         check_tmux()

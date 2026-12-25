@@ -216,6 +216,14 @@ def check_cells():
     print("a square is one in cells of any shape")
 
 
+def check_output():
+    for name in ["lake.jpg", "donut.glb"]:
+        with open("/dev/full", "wb") as full:
+            answer = subprocess.run([PROGRAM, "--print", os.path.join(SAMPLES, name)], stdout=full, stderr=subprocess.PIPE)
+        check(answer.returncode == 1 and answer.stderr, f"a full disk gives {answer}")
+    print("a full disk is an error")
+
+
 def seeds():
     """Files to damage, each with the end of its name."""
     photo = Image.linear_gradient("L").resize((90, 60)).convert("RGB")
@@ -291,4 +299,5 @@ if __name__ == "__main__":
         check_photos()
         check_models()
         check_cells()
+        check_output()
         check_damaged()

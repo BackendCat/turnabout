@@ -311,6 +311,35 @@ def check_ends():
     print("no ffmpeg is left, whether the film has begun, runs, is stopped or jumps")
 
 
+def check_closed_window():
+    for before in [b"", b" ", RIGHT]:
+        run = started("film.mp4")
+        os.write(run.host, before)
+        run.watch(0.05)
+        helpers = family(run.child)
+        check(helpers, "no ffmpeg runs")
+        os.close(run.host)
+        end = time.time() + 1
+        while not os.waitpid(run.child, os.WNOHANG)[0]:
+            check(time.time() < end, f"it goes on after its window is closed, with {before} before")
+            time.sleep(0.01)
+        wait_gone(helpers, f"ffmpeg is left after a closed window, with {before} before")
+    print("a closed window ends it and its ffmpeg")
+
+
+def check_clock():
+    make("-f lavfi -i testsrc2=size=320x180:rate=30:duration=4", "steady.mp4")
+    # Ten frames a second from the first second on.
+    make("-f lavfi -i testsrc2=size=320x180:rate=30:duration=2 -vf setpts='if(lt(N,30),N,30+(N-30)*3)/30/TB' -fps_mode vfr", "uneven.mp4")
+    for name in ["steady.mp4", "uneven.mp4"]:
+        run = started(name)
+        begun = time.time()
+        wait_for(run, lambda: "over" in title(run))
+        check(3.3 < time.time() - begun < 4.8, f"{name} has 4 seconds and takes {time.time() - begun:.1f}")
+        leave(run)
+    print("a film takes its own time, also with an uneven number of frames a second")
+
+
 def family(process):
     """All that it has started, and what these have."""
     try:
@@ -373,4 +402,6 @@ if __name__ == "__main__":
         check_bad_jumps()
         check_breaks()
         check_ends()
+        check_closed_window()
+        check_clock()
         check_launchers()
