@@ -38,6 +38,9 @@ const COPIES_BYTES: usize = 1;
 /// A face in a `Model`, with its edges and all lists on the way there.
 const FACE_BYTES: usize = 600;
 
+/// The bits of an `f32` that are its power of two.
+const EXPONENT: u32 = 0x7f80_0000;
+
 /// How many bytes say whether a file is a photo.
 const START: usize = 8;
 
@@ -70,6 +73,7 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
             // Tools that write STL mostly take z for up.
             Ok(Opened::Model(model(&mesh, extension == "stl")))
         }
+        Err(ParseError::EmptyInput) => Err(String::from("no faces in it")),
         Err(ParseError::TooLarge(error)) => Err(error.to_string()),
         Err(ParseError::UnsupportedFormat) => Err(unsupported(&extension.to_ascii_uppercase())),
         Err(_) => Err(broken(&extension.to_ascii_uppercase())),
@@ -143,9 +147,13 @@ fn model(mesh: &Mesh, is_z_up: bool) -> Model {
         // Files have z toward the viewer, and the camera looks along z.
         if is_z_up { Point::new(place.x, place.z, place.y) } else { Point::new(place.x, place.y, -place.z) }
     };
+    // The product of two sides of a very small model would be 0, and that of a very large one infinite.
+    let largest = mesh.positions.iter().map(|place| place.x.abs().max(place.y.abs()).max(place.z.abs())).fold(0.0, f32::max);
+    // The power of two in it: to divide by that rounds nothing.
+    let unit = if largest.is_normal() { f32::from_bits(largest.to_bits() & EXPONENT) } else { largest.max(f32::MIN_POSITIVE) };
     let faces = mesh.triangles.iter().map(|triangle| {
         let indices = [triangle.i0, triangle.i1, triangle.i2];
-        let places = indices.map(|i| upright(mesh.positions[i]));
+        let places = indices.map(|i| upright(mesh.positions[i]) / unit);
         let front = (places[2] - places[0]).cross(places[1] - places[0]).unit();
         let image_places = [triangle.uv0, triangle.uv1, triangle.uv2];
         let corner = |i: usize| Corner {

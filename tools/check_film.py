@@ -152,7 +152,7 @@ def check_other_files():
     for name in ["list.mp4", "list.m3u8"]:
         answer = printed(name)
         check(answer.returncode == 1 and not answer.stdout, f"{name} shows another file")
-        check(b"ffmpeg says: this kind of file" in answer.stderr or name != "list.mp4", f"{name}: {answer.stderr}")
+        check(b"not a kind of film that I open" in answer.stderr or name != "list.mp4", f"{name}: {answer.stderr}")
         pasted = subprocess.run(["bash", "-c", line.replace("film.mp4", name)], capture_output=True)
         check(not pasted.stdout, f"the line to paste for {name} shows another file")
     check(printed("part.ts").stdout, "a part by itself is not shown")

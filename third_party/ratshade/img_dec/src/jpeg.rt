@@ -1,5 +1,5 @@
 //! Pure Rattle JPEG decoder supporting Baseline (SOF0) and Progressive (SOF2),
-//! grayscale (1-component) and YCbCr (3-component, 4:4:4 / 4:2:2 / 4:2:0 / general 1..=4).
+//! grayscale (1-component) and YCbCr or RGB (3-component, 4:4:4 / 4:2:2 / 4:2:0 / general 1..=4).
 
 use crate::types::{DecodeError, Image};
 use room::Room;
@@ -831,6 +831,8 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
     let mut comps: Vec<Component> = Vec::new();
     let mut coeffs: Vec<i16> = Vec::new();
     let mut saw_scan = false;
+    let mut is_jfif = false;
+    let mut adobe_transform: Option<u8> = None;
 
     let mut pos: usize = 2;
     'jpg_markers: while pos < bytes.len() {
@@ -862,7 +864,17 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
         let seg_end = pos + seg_len;
         let payload_len = seg_len - 2;
 
-        if marker == 0xdb {
+        if marker == 0xe0 {
+            // APP0
+            is_jfif = is_jfif || bytes[seg_start..seg_end].starts_with(b"JFIF\0");
+            pos = seg_end;
+        } else if marker == 0xee {
+            // APP14
+            if payload_len >= 12 && bytes[seg_start..seg_end].starts_with(b"Adobe") {
+                adobe_transform = Some(bytes[seg_start + 11]);
+            }
+            pos = seg_end;
+        } else if marker == 0xdb {
             // DQT
             let mut p = seg_start;
             'jpg_dqt: while p < seg_end {
@@ -1245,6 +1257,13 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
         None => return Err(DecodeError::CorruptData),
     };
     let mut pixels: Vec<u8> = Vec::with_capacity(out_bytes);
+    // JFIF knows only YCbCr. Without it Adobe's mark counts, and without that the names of the components, as in libjpeg.
+    let is_rgb = !is_jfif
+        && comps.len() == 3
+        && match adobe_transform {
+            Some(transform) => transform == 0,
+            None => comps[0].id == b'R' && comps[1].id == b'G' && comps[2].id == b'B',
+        };
 
     let mut y: usize = 0;
     'jpg_y: while y < height {
@@ -1279,12 +1298,16 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
                     Some(idx) if idx < planes[2].len() => planes[2][idx] as i64,
                     _ => 128,
                 };
-                let cb = cb_val - 128;
-                let cr = cr_val - 128;
-                let r_c = clamp_u8(y_val + ((91881 * cr + 32768) >> 16));
-                let g_c = clamp_u8(y_val - ((22554 * cb + 46802 * cr + 32768) >> 16));
-                let b_c = clamp_u8(y_val + ((116130 * cb + 32768) >> 16));
-                (r_c, g_c, b_c)
+                if is_rgb {
+                    (clamp_u8(y_val), clamp_u8(cb_val), clamp_u8(cr_val))
+                } else {
+                    let cb = cb_val - 128;
+                    let cr = cr_val - 128;
+                    let r_c = clamp_u8(y_val + ((91881 * cr + 32768) >> 16));
+                    let g_c = clamp_u8(y_val - ((22554 * cb + 46802 * cr + 32768) >> 16));
+                    let b_c = clamp_u8(y_val + ((116130 * cb + 32768) >> 16));
+                    (r_c, g_c, b_c)
+                }
             } else {
                 return Err(DecodeError::CorruptData);
             };

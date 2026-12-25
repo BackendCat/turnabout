@@ -6,7 +6,6 @@ there is a tmux.
 """
 
 import fcntl
-import json
 import os
 import pty
 import shutil
@@ -20,6 +19,7 @@ import time
 
 from capture import ATTRIBUTES
 from check_redraw import SECOND_SCREEN, Run
+from glb import write_glb
 
 PROGRAM = os.path.abspath(sys.argv[1])
 SAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "samples")
@@ -30,28 +30,6 @@ def check(is_so, message):
     """Unlike `assert`, also with `python -O`."""
     if not is_so:
         raise SystemExit(f"check_ends: {message}")
-
-
-def write_million_faces(name):
-    """Three corners, and a million faces that all lie between them and fill the window."""
-    places = struct.pack("<9f", -1, -1, 0, 1, -1, 0, 0, 1, 0)
-    indices = bytes([0, 1, 2]) * 1_000_000
-    scene = {
-        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
-        "buffers": [{"byteLength": len(places) + len(indices)}],
-        "bufferViews": [{"buffer": 0, "byteLength": len(places)},
-                        {"buffer": 0, "byteOffset": len(places), "byteLength": len(indices)}],
-        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
-                      {"bufferView": 1, "componentType": 5121, "count": len(indices), "type": "SCALAR"}],
-    }
-    text = json.dumps(scene).encode()
-    text += b" " * (-len(text) % 4)
-    body = places + indices + b"\0" * (-(len(places) + len(indices)) % 4)
-    with open(name, "wb") as file:
-        file.write(struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(body)))
-        file.write(struct.pack("<I4s", len(text), b"JSON") + text)
-        file.write(struct.pack("<I4s", len(body), b"BIN\0") + body)
 
 
 def title(run):
@@ -79,7 +57,8 @@ def ended(run, seconds):
 
 
 def check_large():
-    write_million_faces("million.glb")
+    # Three corners, and a million faces that all lie between them and fill the window.
+    write_glb("million.glb", [(-1, -1, 0), (1, -1, 0), (0, 1, 0)], bytes([0, 1, 2]) * 1_000_000)
     ways = [("q", b"q", 0), ("Ctrl+C", b"\x03", 0), ("Escape", b"\x1b", 0), ("SIGTERM", signal.SIGTERM, 143),
             ("SIGINT", signal.SIGINT, 130), ("a closed window", None, None)]
     for look in ["blocks", "lines"]:

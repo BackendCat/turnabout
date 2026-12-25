@@ -127,7 +127,7 @@ impl Stream {
             self.report.add(&(child.log() + "\n"));
         }
         if self.come == 0 || has_failed {
-            let said = self.report.error.as_ref().map(|error| format!("ffmpeg says: {error}"));
+            let said = self.report.error.clone();
             return Err(said.unwrap_or(String::from(if has_failed { "ffmpeg failed" } else { "it ends before the first frame" })));
         }
         if self.frames.as_ref().is_some_and(Frames::is_amid) {

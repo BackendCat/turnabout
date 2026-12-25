@@ -40,7 +40,7 @@ pub fn start(film: &File, second: f64) -> io::Result<(Child, File)> {
 pub struct Report {
     /// How long the film is.
     pub seconds: Option<f64>,
-    /// What went wrong first.
+    /// What went wrong first, in words for the user.
     pub error: Option<String>,
     /// A line whose end has not come yet.
     line: String,
@@ -71,12 +71,8 @@ impl Report {
             _ => line,
         };
         if self.error.is_none() && let Some(error) = line.strip_prefix("[error] ").or(line.strip_prefix("[fatal] ")) {
-            self.error = Some(String::from(match error {
-                error if error.starts_with("Format not on whitelist") => {
-                    "this kind of file can make it open others, so it may not read it"
-                }
-                error => error,
-            }));
+            let is_kept_out = error.starts_with("Format not on whitelist");
+            self.error = Some(if is_kept_out { String::from("not a kind of film that I open") } else { format!("ffmpeg says: {error}") });
         }
     }
 }
