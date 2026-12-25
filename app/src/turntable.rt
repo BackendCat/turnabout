@@ -4,7 +4,7 @@ use crate::look::Look;
 use crate::stage::Scene;
 use keys::Event;
 use raisedot::{Canvas, Frame, Picture};
-use solid::{Behind, Camera, Model, render};
+use solid::{Behind, Camera, Model, View, render_while};
 use std::time::Duration;
 
 /// Radians a second.
@@ -30,6 +30,8 @@ pub struct Turntable {
     push: f32,
     /// Where the mouse holds the model.
     held_at: Option<(u16, u16)>,
+    /// Whether the last picture took too long, and shows only what was drawn until then.
+    is_partial: bool,
 }
 
 impl Turntable {
@@ -38,12 +40,19 @@ impl Turntable {
     }
 
     pub fn new(name: String, model: Model) -> Turntable {
-        Turntable { name, model, camera: Camera::START, is_turning: true, push: 0.0, held_at: None }
+        Turntable { name, model, camera: Camera::START, is_turning: true, push: 0.0, held_at: None, is_partial: false }
     }
 
     fn nudge(&mut self, yaw: f32, pitch: f32) {
         self.camera.yaw += yaw;
         self.camera.pitch = (self.camera.pitch + pitch).clamp(-STEEPEST, STEEPEST);
+    }
+
+    fn view(&mut self, width: u16, height: u16, behind: Behind, goes_on: &mut dyn FnMut() -> bool) -> View {
+        let view = render_while(&self.model, self.camera, width, height, behind, goes_on);
+        self.is_partial = view.is_err();
+        let (Ok(view) | Err(view)) = view;
+        view
     }
 
     fn zoom(&mut self, factor: f32) {
@@ -54,6 +63,10 @@ impl Turntable {
 impl Scene for Turntable {
     fn title(&self) -> (&str, String) {
         (&self.name, format!("{} faces", self.model.faces().len()))
+    }
+
+    fn warning(&self) -> Option<&'static str> {
+        if self.is_partial { Some("too much to draw") } else { None }
     }
 
     fn hints(&self) -> &'static [(&'static str, &'static str)] {
@@ -113,16 +126,19 @@ impl Scene for Turntable {
         true
     }
 
-    fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
+    fn frame(&mut self, look: Look, columns: u16, rows: u16, goes_on: &mut dyn FnMut() -> bool) -> Frame {
         // Dots and letters would show the faint light of the room as noise.
         let behind = if look == Look::Blocks { Behind::Room } else { Behind::Nothing };
-        let view = render(&self.model, self.camera, 2 * columns, 4 * rows, behind);
+        let view = self.view(2 * columns, 4 * rows, behind, goes_on);
         if look != Look::Lines {
             return look.cells(&view.picture);
         }
 
         let mut canvas = Canvas::new(columns, rows);
-        for (start, end) in view.lines(&self.model, self.camera) {
+        let lines = view.lines_while(&self.model, self.camera, goes_on);
+        self.is_partial = self.is_partial || lines.is_err();
+        let (Ok(lines) | Err(lines)) = lines;
+        for (start, end) in lines {
             canvas.line(start, end);
         }
         let mut frame = Frame::new(columns, rows);
@@ -131,7 +147,14 @@ impl Scene for Turntable {
         frame
     }
 
-    fn picture(&mut self, width: u16, height: u16, _columns: u16, _rows: u16) -> Picture {
-        render(&self.model, self.camera, width, height, Behind::Room).into_picture()
+    fn picture(
+        &mut self,
+        width: u16,
+        height: u16,
+        _columns: u16,
+        _rows: u16,
+        goes_on: &mut dyn FnMut() -> bool,
+    ) -> Picture {
+        self.view(width, height, Behind::Room, goes_on).into_picture()
     }
 }

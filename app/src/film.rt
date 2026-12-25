@@ -379,8 +379,8 @@ impl Scene for Film<'_> {
         true
     }
 
-    fn frame(&mut self, look: Look, columns: u16, rows: u16) -> Frame {
-        look.cells(&self.picture(2 * columns, 4 * rows, columns, rows))
+    fn frame(&mut self, look: Look, columns: u16, rows: u16, goes_on: &mut dyn FnMut() -> bool) -> Frame {
+        look.cells(&self.picture(2 * columns, 4 * rows, columns, rows, goes_on))
     }
 
     /// Without the empty room around it.
@@ -388,7 +388,14 @@ impl Scene for Film<'_> {
         look.cells(&self.fitted(2 * columns, 4 * rows))
     }
 
-    fn picture(&mut self, width: u16, height: u16, _columns: u16, _rows: u16) -> Picture {
+    fn picture(
+        &mut self,
+        width: u16,
+        height: u16,
+        _columns: u16,
+        _rows: u16,
+        _goes_on: &mut dyn FnMut() -> bool,
+    ) -> Picture {
         centred(&self.fitted(width, height), width, height)
     }
 }

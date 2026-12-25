@@ -11,6 +11,7 @@ mod open;
 mod stage;
 mod terminal;
 mod turntable;
+mod watch;
 
 use film::Film;
 use lightbox::Lightbox;
