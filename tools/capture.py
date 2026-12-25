@@ -28,6 +28,9 @@ SEQUENCE = re.compile(rb"\x1b\[([?0-9;]*)([A-Za-z])")
 # An image, or a part of one, or an order about images: https://sw.kovidgoyal.net/kitty/graphics-protocol
 GRAPHICS = re.compile(rb"\x1b_G([^;\x1b]*);?([^\x1b]*)\x1b\\")
 
+# What a terminal says that is asked what it is.
+ATTRIBUTES = b"\x1b[?62;22c"
+
 # Parts of a cell as (left, top, right, bottom), in halves across and quarters down.
 UL, UR, LL, LR = (0, 0, 1, 2), (1, 0, 2, 2), (0, 2, 1, 4), (1, 2, 2, 4)
 BLOCKS = {
@@ -45,6 +48,7 @@ class Terminal:
         self.ink, self.paper = OWN_INK, None
         self.modes = {}
         self.images, self.image_parts, self.question = {}, None, False
+        self.is_asked_for_attributes = False
         # The last frame may stop anywhere, also inside a sequence.
         self.is_ending = False
 
@@ -121,6 +125,8 @@ class Terminal:
                 self.clear()
         elif letter == "m":
             self.dress(numbers)
+        elif letter == "c" and not parameters:
+            self.is_asked_for_attributes = True
         else:
             raise SystemExit(f"unknown sequence CSI {parameters}{letter}")
 
@@ -217,7 +223,9 @@ def main():
                 rest = terminal.feed(rest + data)
                 if terminal.question and options.pixels:
                     os.write(host, b"\x1b_Gi=9;OK\x1b\\")
-                terminal.question = False
+                if terminal.is_asked_for_attributes:
+                    os.write(host, ATTRIBUTES)
+                terminal.question = terminal.is_asked_for_attributes = False
 
     watch(0.7)
     for keys in filter(None, options.keys.split(",")):

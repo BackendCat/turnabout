@@ -18,12 +18,12 @@ import tempfile
 import termios
 import time
 
+from capture import ATTRIBUTES
 from check_redraw import SECOND_SCREEN, Run
 
 PROGRAM = os.path.abspath(sys.argv[1])
 SAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "samples")
 YES = b"\x1b_Gi=9;OK\x1b\\"
-ATTRIBUTES = b"\x1b[?62;22c"
 
 
 def check(is_so, message):

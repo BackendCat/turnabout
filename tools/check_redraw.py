@@ -14,7 +14,7 @@ import sys
 import termios
 import time
 
-from capture import Terminal
+from capture import ATTRIBUTES, Terminal
 
 SECOND_SCREEN = 1049
 
@@ -41,6 +41,9 @@ class Run:
                     self.rest = self.terminal.feed(self.rest + os.read(self.host, 1 << 16))
                 except OSError:
                     return
+                if self.terminal.is_asked_for_attributes:
+                    self.terminal.is_asked_for_attributes = False
+                    os.write(self.host, ATTRIBUTES)
 
     def press(self, keys):
         os.write(self.host, keys)

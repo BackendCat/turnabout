@@ -152,7 +152,7 @@ impl<'a, S: Scene> Stage<'a, S> {
             // The shell's screen stays while there is nothing to see, so an error comes without a flash.
             if !is_shown && self.scene.is_ready()? {
                 session.take_screen();
-                session.send(pixels::QUESTION);
+                session.ask_for_images();
                 is_shown = true;
             }
             let new_size = self.size();
@@ -167,7 +167,7 @@ impl<'a, S: Scene> Stage<'a, S> {
                 let text = self.drawn(size, &mut watch);
                 woken = watch.woken;
                 if let Some(text) = text {
-                    session.send(&text);
+                    if self.has_image { session.send_image(&text) } else { session.send(&text) }
                     self.is_stale = false;
                 }
                 next_frame = now + FRAME;
@@ -191,7 +191,7 @@ impl<'a, S: Scene> Stage<'a, S> {
                 }
                 Woken::ToLeave(signal) => return Ok(Some(signal)),
             }
-            self.answer(&mut unread);
+            self.answer(&mut unread, &mut session);
         }
         Ok(None)
     }
@@ -278,8 +278,11 @@ impl<'a, S: Scene> Stage<'a, S> {
     }
 
     /// Takes the whole events out of `unread`, and what is left of one that will not become whole.
-    fn answer(&mut self, unread: &mut Unread) {
+    fn answer(&mut self, unread: &mut Unread, session: &mut Session) {
         while let Some(event) = unread.next() {
+            if event == Event::Attributes {
+                session.has_answered();
+            }
             self.take(event);
         }
     }

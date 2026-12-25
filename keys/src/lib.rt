@@ -24,6 +24,8 @@ pub enum Event {
     WheelDown,
     /// The terminal can show images.
     Graphics,
+    /// The terminal says what it is. It answers in turn, so it has nothing more to say to what was asked before.
+    Attributes,
     /// A whole sequence that means nothing here.
     Other,
 }
@@ -84,6 +86,7 @@ fn meaning(parameters: &[u8], last: u8) -> Event {
         b'B' => Event::Down,
         b'C' => Event::Right,
         b'D' => Event::Left,
+        b'c' if parameters.len() > 0 && parameters[0] == b'?' => Event::Attributes,
         b'M' | b'm' if parameters.len() > 0 && parameters[0] == b'<' => mouse(parameters, last == b'M'),
         _ => Event::Other,
     }

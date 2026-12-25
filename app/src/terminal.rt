@@ -3,11 +3,14 @@
 //! Raw mode follows `ratterm` (https://github.com/KakiGit/ratterm, MIT): the standard library has a call that reads a
 //! terminal's settings, and the same call with another number writes them.
 
+use keys::{Event, first_event};
 use pixels::Projector;
 use raisedot::{Screen, one_column};
+use std::env;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
 use std::os::linux;
+use std::os::unix::ffi::OsStrExt;
 use std::panic;
 use std::signal::{Signal, Signals};
 use std::time::{Duration, Instant};
@@ -19,18 +22,28 @@ const TCSETS: u32 = 0x5402;
 const TCFLSH: u32 = 0x540b;
 const TIOCGWINSZ: u32 = 0x5413;
 
-/// For `TCFLSH`: what was written and not yet read.
+/// For `TCFLSH`: what was typed and not yet read, and what was written and not yet read.
+const TCIFLUSH: u32 = 0;
 const TCOFLUSH: u32 = 1;
 
 /// To read and write, without waiting for the terminal, not for child programs, and without becoming its owner.
 const OPENING: u32 = 0x2 | 0x800 | 0x80000 | 0x100;
 
+/// Ends a sequence that carries text, and does nothing after any other.
+const STRING_END: &str = "\x1b\\";
+
 /// Mouse buttons and drags as `CSI <`.
 const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 
+/// Asks what the terminal is. Every one answers, and only after what it was asked before.
+const ATTRIBUTES_QUESTION: &str = "\x1b[c";
+
 /// How long the last text may take. A terminal that has stopped reading gets no more time than this.
 const PATIENCE: Duration = Duration::from_millis(400);
+
+/// How long an answer may take that is still missing at the end.
+const LAST_ANSWER: Duration = Duration::from_millis(200);
 
 /// `struct termios` of the kernel: four words of flags, a byte, and then the control characters.
 type Settings = [u8; 36];
@@ -99,11 +112,20 @@ pub struct Session {
     /// them back at its end, which is in the middle of this program.
     is_shared: bool,
     signals: Signals,
-    /// Whether it shows the screen of this program, and not that of the shell.
-    has_screen: bool,
+    traces: Traces,
     unsent: Vec<u8>,
     /// How much of `unsent` has gone out.
     sent: usize,
+}
+
+/// What the terminal has of this program besides its settings.
+#[derive(Clone, Copy)]
+struct Traces {
+    /// Whether it shows the screen of this program, and not that of the shell.
+    has_screen: bool,
+    has_images: bool,
+    /// Whether it was asked something and has not answered.
+    is_asked: bool,
 }
 
 /// The signals that end the program or change the window. From the first call on they wait until they are asked for, so none of
@@ -139,7 +161,7 @@ impl Session {
         let signals = signals()?;
         // A panic runs no destructor.
         panic::set_hook(Box::new(move |info| {
-            restore(terminal, before, true);
+            restore(terminal, before, Traces { has_screen: true, has_images: !is_within_another(), is_asked: false });
             complain(&info.to_string());
         }));
 
@@ -150,14 +172,37 @@ impl Session {
         raw[WAIT_TENTHS] = 0;
         raw[LEAST_BYTES] = 0;
         checked(linux::ioctl_tcgets(terminal, TCSETS, &mut raw))?;
-        Ok(Session { terminal, before, raw, is_shared, signals, has_screen: false, unsent: Vec::new(), sent: 0 })
+        let traces = Traces { has_screen: false, has_images: false, is_asked: false };
+        Ok(Session { terminal, before, raw, is_shared, signals, traces, unsent: Vec::new(), sent: 0 })
     }
 
     /// Changes to a screen of its own, and asks for the mouse.
     pub fn take_screen(&mut self) {
-        self.has_screen = true;
+        self.traces.has_screen = true;
         self.send(Screen::ENTER);
         self.send(MOUSE_ON);
+    }
+
+    /// Asks whether the terminal knows images. A yes is `Event::Graphics`, and `Event::Attributes` comes in every case.
+    pub fn ask_for_images(&mut self) {
+        // It would take the question for a name of its pane.
+        if is_within_another() {
+            return;
+        }
+        self.traces.is_asked = true;
+        self.send(pixels::QUESTION);
+        self.send(ATTRIBUTES_QUESTION);
+    }
+
+    /// For the answer to that.
+    pub fn has_answered(&mut self) {
+        self.traces.is_asked = false;
+    }
+
+    /// Adds text with an image to what goes out.
+    pub fn send_image(&mut self, text: &str) {
+        self.traces.has_images = true;
+        self.send(text);
     }
 
     /// Adds text to what goes out during the next waits.
@@ -216,25 +261,63 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        restore(self.terminal, self.before, self.has_screen);
+        restore(self.terminal, self.before, self.traces);
     }
 }
 
-/// The settings come first, since they need nothing from a terminal that may have stopped reading. What it has not read of the
-/// last frame is thrown away to make room, so a sequence or an image may have been cut in two and has to end first.
-fn restore(terminal: u32, before: Settings, has_screen: bool) {
+/// What the terminal has not read of the last frame is thrown away to make room, so a sequence or an image may have been cut in two
+/// and has to end first. The settings come last: with those of a shell, what still comes from the terminal would be shown. Nothing
+/// here waits long, so they come soon also if the terminal has stopped reading.
+fn restore(terminal: u32, before: Settings, traces: Traces) {
+    if traces.has_screen {
+        // The library names each call after one use, and this one takes any number.
+        let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCOFLUSH);
+        let mut text = String::from(STRING_END);
+        if traces.has_images {
+            text.push_str(pixels::BREAK_OFF);
+            text.push_str(&Projector::new(0).remove());
+        }
+        text.push_str(MOUSE_OFF);
+        text.push_str(Screen::LEAVE);
+        deliver(terminal, text.as_bytes());
+        if traces.is_asked {
+            hear_out(terminal);
+        }
+        let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCIFLUSH);
+    }
     let mut before = before;
     let _ = linux::ioctl_tcgets(terminal, TCSETS, &mut before);
-    if !has_screen {
-        return;
+}
+
+/// Reads until the terminal has answered, or the shell would get the answer as if it was typed.
+fn hear_out(terminal: u32) {
+    let end = Instant::now() + LAST_ANSWER;
+    let mut bytes = Vec::new();
+    loop {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+        if left == 0 || answers([(terminal, READABLE)], left).is_none() {
+            return;
+        }
+        let mut chunk = [0u8; 1024];
+        let count = linux::read(terminal, &mut chunk);
+        if count <= 0 {
+            return;
+        }
+        bytes.extend_from_slice(&chunk[..count as usize]);
+        while let Some((event, used)) = first_event(&bytes) {
+            if event == Event::Attributes {
+                return;
+            }
+            bytes.drain(..used);
+        }
     }
-    // The library names each call after one use, and this one takes any number.
-    let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCOFLUSH);
-    let mut text = String::from(pixels::BREAK_OFF);
-    text.push_str(&Projector::new(0).remove());
-    text.push_str(MOUSE_OFF);
-    text.push_str(Screen::LEAVE);
-    deliver(terminal, text.as_bytes());
+}
+
+/// Whether the terminal is a program within another terminal, which passes only on what it knows.
+fn is_within_another() -> bool {
+    let kind = env::var_os("TERM").unwrap_or_default();
+    let kind = kind.as_bytes();
+    env::var_os("TMUX").is_some() || kind.starts_with(b"tmux") || kind.starts_with(b"screen")
 }
 
 /// A terminal that the shell gave, opened once more for this program alone: turning off waiting on the given one would turn
