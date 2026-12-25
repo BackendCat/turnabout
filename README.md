@@ -14,10 +14,13 @@ This is Konsole, filmed as it is.
 ## Try it
 
 ```sh
-curl -LO https://github.com/BackendCat/turnabout/releases/latest/download/turnabout
+curl -LO "https://github.com/BackendCat/turnabout/releases/latest/download/turnabout{,.sha256}"
+sha256sum -c turnabout.sha256
 chmod +x turnabout
 ./turnabout
 ```
+
+`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether our [workflow](.github/workflows/release.yml) built it.
 
 Without a file it shows a knot. Then give it one of yours:
 
@@ -79,26 +82,30 @@ Without `-nostdin`, `ffmpeg` takes some of the keys that you press. `-v fatal` s
 
 The status is 0 if there was something to show, 1 if not, and 128 and the signal's number after a signal. A damaged file may still show, and of a film only the first picture is tried. For a name that starts with `--`, write `./` before it.
 
-The program opens the file that you name and the terminal, and nothing else: no network, no settings, no cache. The `ffmpeg` that it starts gets this one file and no terminal. It is held to formats that carry their own data, so a playlist, a list of parts or an SVG is refused, since it could show you other files. Your own settings for `ffmpeg`, such as `FFREPORT`, still count.
+The program opens the file that you name and the terminal, and nothing else: no network, no settings, no cache. The `ffmpeg` that it starts gets this one file and no terminal. Playlists, lists of parts and SVG are refused, since they could show you other files. That is no cage: a stranger's film meets the whole of `ffmpeg`, with your rights. Your own settings for `ffmpeg`, such as `FFREPORT`, still count.
 
 The program contains code of others. `--licenses` prints its notices, and `--version` what to name in a bug report.
 
 ## Limits
 
-- **This program has no proof verdict.** It is written in [Rattle](https://github.com/anthropics/rattle), whose compiler can check proofs, but it is built without them, and C's library, which starts `ffmpeg`, has none. The small crates for keys, the frames of a film, memory and quotes are proved to return and not to panic. In [raisedot](https://github.com/BackendCat/raisedot), which draws, it is proved that a new frame on the screen is the right one.
-- GLB: triangles with colours and PNG or JPEG images, no animation, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
-- PNG: not interlaced, and check sums are not looked at. JPEG: 8 bits in one or three colours, so no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
+- It needs a processor with x86-64-v3: most from Intel since 2013 and AMD since 2015.
+- **This program has no proof verdict.** It is written in [Rattle](https://github.com/anthropics/rattle), whose compiler can check proofs, but it is built without them. Only five small crates are proved to return and not to panic, and [raisedot](https://github.com/BackendCat/raisedot), which draws, to put the right frame on the screen.
+- GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse numbers, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
+- PNG: not interlaced, and check sums are not looked at. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
 - Films: no sound and no subtitles. By name, a film is scaled down to 800 pixels on its longer side, and one in HD that does not say which colours it has may be a shade off. A name that ends with `.obj`, `.stl` or `.glb` is always a model. From a pipe, it has to be 4:2:0 or 4:4:4 in 8 bits, which `-pix_fmt yuv420p` makes of any other. A frame that comes late is dropped. 1920 by 1080 keeps its 25 frames a second in 120 by 40 cells. Pixels that are not square are shown as squares.
-- A house of 27,000 faces with images is drawn 29 times a second in a window of 110 by 34 cells (Core Ultra 9 285H). That sends about 0.5 MB a second, too much for a slow SSH connection.
+- A house of 27,000 faces with images is drawn 29 times a second in 110 by 34 cells (Core Ultra 9 285H). That sends 0.5 MB a second, too much for a slow SSH connection.
 - A file and the view of it may take **1 GB of memory** together, which is a photo of about 75 megapixels. More is refused with a message. What `ffmpeg` takes is not counted: 180 MB for 1080p, 520 MB for 4K.
+- A model that takes over a second to draw is shown as far as it got, and the title says so.
 - In names, characters that are not one column wide are spelled by their numbers, such as `\u{6e56}`.
-- Every way out gives a working terminal back and ends `ffmpeg`: the keys, an error, Ctrl+C, and the signals to end. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after a stop from outside, as by `kill -STOP`, the terminal is not set up anew.
+- Every way out gives a working terminal back and ends `ffmpeg`: the keys, an error, a closed window, and the signals to end. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
+
+**[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
 
 For films with sound, take [mpv](https://mpv.io). For photos alone, [chafa](https://github.com/hpjansson/chafa) knows many more formats and terminals. For models in more formats, and still images of high quality, take [ratshade](https://github.com/ay27/ratshade).
 
 ## Build it yourself
 
-Get Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, already built from [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) or [from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), and [raisedot](https://github.com/BackendCat/raisedot) 0.3.0. Then:
+Get Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, already built from [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) or [from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), and [raisedot](https://github.com/BackendCat/raisedot) 0.3.1. Then:
 
 ```sh
 mkdir -p .cache
@@ -106,11 +113,10 @@ ln -s /path/to/rattle .cache/upstream     # the checkout, with the folders rattl
 ln -s /path/to/raisedot .cache/raisedot
 bazel test //child:all //keys:all //photo:all //shell:all //y4m:all
 bazel build //room //app:turnabout
-python3 tools/check_redraw.py bazel-bin/app/turnabout samples/donut.glb
-python3 tools/check_film.py bazel-bin/app/turnabout
+for check in redraw files ends film; do python3 tools/check_$check.py bazel-bin/app/turnabout; done
 ```
 
-Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and builds it with your `gcc` and `make`. The last two lines need Python with [Pillow](https://pypi.org/project/pillow/), and the last one `ffmpeg`.
+Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and builds it with your `gcc` and `make`. The checks need Python with [Pillow](https://pypi.org/project/pillow/), `ffmpeg` and `tmux`.
 
 [The architecture page](docs/architecture/overview.md) shows the parts and what each is for.
 

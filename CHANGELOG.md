@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1
+
+- The keys and the signals work while a model is drawn. A small file can hold a million faces that all fill the window: before, only `kill -9` ended the program then. A picture that takes over a second is shown as far as it got, and the title says "too much to draw". A closed window ends the program then too.
+- The terminal's answer about images and the last moves of the mouse no longer land at the shell's prompt if you leave at once.
+- tmux and screen are not asked about images. They took the question for a new name of the pane. `--as pixels` still sends some.
+- A JPEG that stores red, green and blue has its colours. Before, they were wrong.
+- GLB: strips and fans are drawn. A file whose faces need `sparse` numbers is refused, and was shown wrong. A file with only points or lines has "no faces in it", and is not called broken.
+- Models of any size are shown, from 10^-36 to 10^18.
+- A picture keeps its shape in cells that are not about twice as high as wide, if the terminal tells their size.
+- A file such as MP3 is "not a kind of film that I open". Before, the message said that it could open others.
+- The release has the SHA-256 beside the program, and a signature of GitHub that says which workflow built it.
+- New [`docs/guarantees.md`](docs/guarantees.md): all promises, what holds each, and what is not promised. The README says plainly that a stranger's film meets the whole of `ffmpeg`, that `COLOR_0` is left out, and which processors will do.
+- New checks: photos against Pillow, 2000 damaged files, and the ways out while a large model is drawn.
+- Building it needs raisedot 0.3.1.
+
 ## 0.2.0
 
 - `turnabout film.mp4` shows a film. The program starts `ffmpeg` for it, and for every other file that it can't read itself, such as GIF and WebP. Files that lead to others, such as playlists, are refused.

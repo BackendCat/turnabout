@@ -57,7 +57,7 @@ Keys
   q, Escape, Ctrl+C      leave
 ";
 
-const VERSION: &str = "turnabout 0.2.0\n";
+const VERSION: &str = "turnabout 0.2.1\n";
 
 const UNKNOWN: &str = "not a picture or model that I know";
 

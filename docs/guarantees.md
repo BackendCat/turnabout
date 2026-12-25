@@ -1,0 +1,94 @@
+# What turnabout promises
+
+The rows are about version 0.2.1. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `room`, `shell` and `y4m`, which
+AnTT checked to return and not to panic, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
+`src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
+
+A program that refuses every file would keep most rows. So: the files in `samples/`, and films by ffmpeg, are shown.
+
+## Promises
+
+**Open a file from anybody**
+
+| Promise | Held by | Where |
+|---|---|---|
+| A damaged file is shown as far as it goes, or refused with one line that names it. It never ends the program by a crash | tests with 2000 damaged PNG, JPEG, GLB, OBJ, STL and film files | `check_files: check_damaged` |
+| Whatever the model, `q`, Escape, Ctrl+C, the signals to end and a closed window end the program within a second | tests with a million faces that all fill the window | `check_ends: check_large` |
+| A photo or a model with its view takes at most 1 GB of memory. A file that claims more is refused before the memory is taken. The lines of a model are not counted: see below | nothing for the program, tried by hand with 0.2.0: 626 MB at most; proof that counting does not run over | `room` |
+| No other file is read and nothing is fetched, whatever the file names: no materials, images, playlists, parts or numbered images | tests for films; nothing, tried by hand, for models | `check_film: check_other_files` |
+| Only `ffmpeg` from your `PATH` is started, never by a shell, and only for a file that is no PNG or JPEG and does not end with `.obj`, `.stl` or `.glb` | tests | `child: words_arrive_as_they_are`, `check_film: check_names` |
+| ffmpeg gets the file that was opened, also if another takes its name meanwhile, and no terminal and no other open file | tests | `check_film: check_jumps`, `child: it_gets_the_input_and_no_terminal`, `it_gets_no_other_file` |
+| Every name works: with spaces, quotes, `$`, `:`, `%d`, a leading `-`, line ends, or bytes that are no text. Only one with a leading `--` needs `./` | tests | `check_film: check_names` |
+| Neither a name nor a film's title nor a message of ffmpeg sends commands to the terminal | tests for names in the picture; proof for the text (raisedot's `one_column`) | `check_film: check_names` |
+| The line to paste, if ffmpeg is missing, shows this file and nothing else, whatever its name | tests with bash | `check_film: check_names`, `check_other_files` |
+| Your file is not changed, and nothing is written elsewhere | nothing, by reading: no file is opened to write but the terminal and `/dev/null` | |
+
+**Get the terminal back**
+
+| Promise | Held by | Where |
+|---|---|---|
+| After `q`, Escape, Ctrl+C, SIGINT and SIGTERM, the terminal has its settings and its screen, also while a picture takes long | tests | `check_ends: check_large`, `check_film: check_ends`, `check_redraw: check` |
+| The mouse is off, the cursor is there and no image is left | tests of the text that is sent | `check_ends: check_traces` |
+| Nothing appears at the prompt afterwards, also if you leave before the terminal has answered or with the mouse on its way | tests, with an answer that comes within 0.12 seconds. The program waits 0.2 | `check_ends: check_answers` |
+| A pane of tmux keeps its name | tests in tmux | `check_ends: check_tmux` |
+| A closed window ends turnabout and ffmpeg | tests | `check_ends: check_large`, `check_film: check_closed_window` |
+| However it ends, no `ffmpeg` is left. After `kill -9` it ends at its next picture | tests | `check_film: check_ends`, `child: nothing_that_it_started_is_left` |
+| A terminal that has stopped reading does not hold the end up, and has its settings back | tests | `check_ends: check_deaf_terminal` |
+
+**Look**
+
+| Promise | Held by | Where |
+|---|---|---|
+| A photo stands upright, for all eight ways to hold a camera | tests against Pillow | `check_files: check_photos` |
+| The colours of a PNG (grey, palette, 8 or 16 bits) and of a JPEG (grey, YCbCr, or red, green and blue) are right | tests against Pillow | `check_files: check_photos` |
+| A picture keeps its shape, whatever the shape of a cell, if the terminal tells it. From 1.75 to 2.3 times as high as wide it counts as 2 | tests with a photo, a model and a film | `check_files: check_cells` |
+| A model is seen whole, not mirrored and the right way up: y for GLB and OBJ, z for STL, with the places that a GLB gives its parts | tests for a part that is turned or scaled; nothing, tried by hand, for the rest | `check_files: check_models` |
+| A model is drawn alike in any unit, from 10^-36 to 10^18 | tests with a square | `check_files: check_models` |
+| A GLB is drawn from its triangles, strips and fans. One that needs `sparse` numbers or an extension is refused, and one without faces is not called broken | tests for all but the extension | `check_files: check_models` |
+| A picture that takes over a second is shown as far as it got, and the title says so | tests | `check_ends: check_large` |
+| A film runs in its own time, also with a changing number of frames a second | tests | `check_film: check_clock` |
+| A film that is too much for the computer drops frames rather than falls behind | nothing, tried by hand with 0.2.0 | |
+| A film has its colours, small or large, whatever range or depth it is stored in | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
+| A film from a phone stands upright | nothing, tried by hand with 0.2.0 | |
+| A jump shows the picture of its second. One that fails or hangs does no harm | tests | `check_film: check_jumps`, `check_bad_jumps` |
+| The title tells the end of a film from a break | tests | `check_film: check_breaks` |
+| After a change of size, the picture is the one of the new size without remains | tests with a model | `check_redraw: check` |
+| While nothing moves, it takes no processor time and sends nothing | tests with a photo and a stopped model | `check_ends: check_quiet` |
+
+**In a script**
+
+| Promise | Held by | Where |
+|---|---|---|
+| Without a terminal it prints once, and ends. A film is printed by its first picture | tests | `check_film: check_names` |
+| The status is 0 if the file was shown, 1 if not or if the output failed (full disk, closed), and 128 and its number after a signal | tests for all but a closed output | `check_film: check_messages`, `check_ends`; `check_files: check_output` |
+| Errors go to the standard error, after the screen is back. Those about a file name it | tests | `check_film: check_messages` |
+
+## Together
+
+| Promise | Held by | Where |
+|---|---|---|
+| Keys and signals work before the first picture of a film, while it is stopped, and during a jump | tests | `check_film: check_ends` |
+| A film from a pipe leaves the keys to the terminal, and the settings that ffmpeg changed come back | tests | `check_film: check_launchers` |
+| A window of any size, from 1 x 1 on, does not end the program. One that is too large ends it with a message | tests for small ones; nothing, tried by hand with 0.2.0, for large ones and for changes in a film or in true pixels | `check_ends: check_small_windows` |
+| Without ffmpeg, or with one that fails, the line says so, and has its words | tests | `check_film: check_messages` |
+| A refused file does not touch the screen | tests for films | `check_film: check_ends` |
+
+## What we rely on
+
+- **ffmpeg.** It reads the file with your rights. A fault in it is a fault here, so keep it up to date.
+- **raisedot** for what the terminal shows, and that the terminal draws Braille, blocks and Latin letters in one column.
+- **The readers of ratshade.** Their proofs were not taken over.
+- **Rattle's compiler and musl.** The program needs a processor with x86-64-v3.
+- **GitHub** for the program that you download. The sum beside it shows only that it arrived whole. The signature says which source and which workflow of this repository made it, and nothing about proofs.
+
+## What we do not promise
+
+- **That a stranger's film is harmless.** Every file of an unknown kind goes to ffmpeg, which knows many formats and has your files and your network. Open a film that you don't trust in a container or as another user, or not at all.
+- **A limit for ffmpeg.** Its memory and its processor time are not counted.
+- **A limit for `lines`.** In the second that a drawing may take, a model made for it can fill some 0.5 GB with lines, beside the 1 GB.
+- **That a cut or damaged file is marked.** What can be read is shown, and check sums are not compared.
+- **Pixels that are not square.** Films with such ones come out too narrow or too wide.
+- **Colours of single corners (`COLOR_0`), animated models, Draco, sound, subtitles, repeated GIFs.** Use [ratshade](https://github.com/ay27/ratshade) or [mpv](https://mpv.io).
+- **Little work while a model turns.** It takes about half a processor and up to 1.5 MB a second. Space stops it.
+- **Terminals of 256 colours or without any, and `NO_COLOR`.** Every look has 24-bit colours, also in a file.
+- **Everything after `kill -9` or `kill -STOP`.** Use `reset`.

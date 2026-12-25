@@ -13,6 +13,9 @@ What is different here:
 - Memory is counted before it is taken: `decode_image` and the parsers take a `Room`, and "too large" is an error of its own.
   Accessors are checked to lie in the file before room is made for them. The limit of 16,384 pixels on a side is gone.
 - A material says whether the file names it, so that white is not taken for no colour.
+- `glb.rt` also reads strips and fans, and refuses numbers that are stored as `sparse` where a face needs them. It skipped both.
+- `jpeg.rt` shows a file that stores red, green and blue as that. It looks at JFIF's and Adobe's marks and at the names of the components,
+  as libjpeg does.
 - `nan` as an image coordinate in an OBJ is read as 0, since Blender writes it. In a position it stays an error.
 - The proofs and tests are not copied. This program is built without proofs, so they would check nothing here; ratshade has them.
 - The `BUILD.bazel` files are ours.

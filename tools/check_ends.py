@@ -108,6 +108,28 @@ def check_traces():
     print("no image is left, and the mouse is the shell's again")
 
 
+def check_deaf_terminal():
+    """One that reads nothing, from the start or from some moment on."""
+    for seconds in [0, 1]:
+        run = Run([PROGRAM, os.path.join(SAMPLES, "donut.glb")], (200, 50))
+        try:
+            run.watch(seconds)
+            time.sleep(1)
+            os.kill(run.child, signal.SIGTERM)
+            end = time.time() + 1
+            process = 0
+            while not process:
+                check(time.time() < end, "a terminal that does not read holds it up")
+                time.sleep(0.01)
+                process, status = os.waitpid(run.child, os.WNOHANG)
+            run.child = None
+            check(os.waitstatus_to_exitcode(status) == 143, f"it ends with {status}")
+            check(termios.tcgetattr(run.host) == run.before, "a terminal that does not read has not its settings back")
+        finally:
+            run.stop()
+    print("a terminal that does not read holds nothing up")
+
+
 def check_quiet():
     """What does not move costs nothing."""
     for name in ["lake.jpg", "donut.glb"]:
@@ -224,6 +246,7 @@ if __name__ == "__main__":
         os.chdir(folder)
         check_large()
         check_traces()
+        check_deaf_terminal()
         check_quiet()
         check_small_windows()
         check_answers()
