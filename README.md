@@ -13,9 +13,11 @@ This is Konsole, filmed as it is.
 
 ## Try it
 
+The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout-0.2.2-linux-x86_64.tar.gz) comes with the README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout-0.2.2-linux-x86_64.tar.gz.sha256).
+
 <!-- script -->
 ```sh
-curl -fLO "https://github.com/BackendCat/turnabout/releases/latest/download/turnabout{,.sha256}" &&
+curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout{,.sha256}" &&
   sha256sum -c turnabout.sha256 &&
   chmod +x turnabout &&
   ./turnabout
