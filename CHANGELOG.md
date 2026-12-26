@@ -3,6 +3,7 @@
 ## 0.3.0 - 2026-12-26
 
 Use `--plain` to write a single ASCII frame without terminal escapes. Existing output modes stay the same.
+Diagnostics containing C0 controls other than line feed, DEL or C1 controls are dropped. The film and photo libraries check more bounds in their proofs.
 
 ## 0.2.2 - 2026-12-26
 
