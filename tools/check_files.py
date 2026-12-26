@@ -224,7 +224,7 @@ def check_models():
         if count == 1:
             check(answer.returncode == 0 and answer.stdout, "one texture was refused")
         else:
-            check(answer.returncode == 1 and b"too large" in answer.stderr and not answer.stdout,
+            check(answer.returncode == 1 and b"too large: the memory estimate" in answer.stderr and not answer.stdout,
                   "the model exceeded the memory budget with copies of one texture")
     write_glb("points.glb", square, [0, 1, 2, 3], mode=0)
     write_glb("odd.glb", square, [0, 1, 2], mode=7)

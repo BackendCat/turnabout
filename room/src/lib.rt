@@ -24,7 +24,7 @@ pub struct TooLarge {
 impl Display for TooLarge {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         let megabytes = |bytes: usize| bytes.div_ceil(1_000_000);
-        write!(formatter, "too large: it needs at least {} MB of memory, and ", megabytes(self.needed))?;
+        write!(formatter, "too large: the memory estimate reached {} MB, and ", megabytes(self.needed))?;
         match self.limit {
             Some(limit) => write!(formatter, "the limit is {} MB", megabytes(limit)),
             None => write!(formatter, "the system does not give that much"),
