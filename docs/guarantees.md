@@ -104,7 +104,7 @@ check actual pictures and playback.
 - **That the shell gets what you type ahead.** What you type while the program is still leaving can be lost.
 - **That a cut or damaged file is marked.** What can be read is shown, and check sums are not compared.
 - **Pixels that are not square.** Films with such ones come out too narrow or too wide.
-- **Colours of single corners (`COLOR_0`), animated models, Draco, sound, subtitles, repeated GIFs.** Use [ratshade](https://github.com/ay27/ratshade) or [mpv](https://mpv.io).
+- **Colours of single corners (`COLOR_0`), animated models, Draco, sound, subtitles, repeated GIFs.** Use [ratshade](https://github.com/ay27/ratshade) for stills of supported models and [mpv](https://mpv.io) for sound and subtitles.
 - **Little work while a model turns.** It takes about half a processor and up to 1.5 MB a second. Space stops it.
 - **256-colour terminals and `NO_COLOR`.** `--plain` writes ASCII without colour. Other modes use 24-bit colour even in files.
 - **Everything after `kill -9` or `kill -STOP`.** Use `reset`.
