@@ -22,18 +22,18 @@ What is different here:
 
 Every line was read once before it came in. No file, network, clock, environment or unsafe code is in it.
 
-SHA-256 of each file:
+SHA-256 of each file, which `tools/check_files.py` compares:
 
 ```text
 3919ac48b9a2f3b349316ade9e6235185d72a1ecf72cda49fb83332947cbdf02  ratshade/LICENSE
 1149645b434ed42c48c13a23bf452e624d203e30384b6f27ff4ce8e527b8dac5  ratshade/img_dec/specs/Lib.antt
 cd3893ad7925b747adff26a12784eef2acde3f81de3ae7c95ab17105cb85f867  ratshade/img_dec/src/inflate.rt  (changed)
-ca47e7a36d2a43d0ada04e393618cd7e652496237048010559509af4316de114  ratshade/img_dec/src/jpeg.rt  (changed)
+546065ebfd3b57f8668f8c3aaa8c2000232beae56ac6987af3605ebca7df28e6  ratshade/img_dec/src/jpeg.rt  (changed)
 59af8318db81c5da946de05f27bee05c448e70bf31f9c2d6936d1d12a83686ca  ratshade/img_dec/src/lib.rt  (changed)
 b6f4fa1f954ff3ad38da7653c9ca194607446ce52ccd3a23bb8eb00a6d120842  ratshade/img_dec/src/png.rt  (changed)
 07faaa9cc13f9024bc0d47c71bbb851433befb986e12d9801f7fa84de8ee6827  ratshade/img_dec/src/types.rt  (changed)
 d344d869cb8fa629d18a3bb85134939dbbc41681ad0f2bf26299b0b2c92298e3  ratshade/mesh_io/specs/Lib.antt
-af3fd1d98ef6777b93e5b31e992a0c8c16f63f1aab2f85784bef5d63e732c1f4  ratshade/mesh_io/src/glb.rt  (changed)
+6af7aeb5ec65e59c5af7d2285fd281c370320852257921cb54498c9ec8eedab1  ratshade/mesh_io/src/glb.rt  (changed)
 9d07df22db2a2c96eebfe5eb95251d25868daa0cd890df9f5d618f7ad036e2da  ratshade/mesh_io/src/json.rt
 9a518ce3b77f26f9d68645780ae414caa3af4f67ec4c4aa9dce364d81d941e77  ratshade/mesh_io/src/lib.rt  (changed)
 2c06d64be7b781ac5c169092a38e4bac2db894996ebea850dd70a5e000541009  ratshade/mesh_io/src/obj.rt  (changed)

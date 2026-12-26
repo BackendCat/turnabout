@@ -6,11 +6,12 @@ import struct
 KINDS = {"B": 5121, "H": 5123, "I": 5125}
 
 
-def write_glb(name, places, indices, kind="B", mode=None, node=None, accessor=None, more=None):
-    """One mesh. `indices` are numbers, or their bytes; `accessor` adds to that of the places, and `more` to the whole."""
+def write_glb(name, places, indices, kind="B", mode=None, node=None, accessor=None, more=None, primitive=None, attributes=None):
+    """One mesh. `indices` are numbers, or their bytes; `accessor` adds to that of the places, `more` to the whole,
+    and `primitive` and `attributes` to those of the mesh."""
     corners = b"".join(struct.pack("<3f", *place) for place in places)
     order = indices if isinstance(indices, bytes) else struct.pack(f"<{len(indices)}{kind}", *indices)
-    primitive = {"attributes": {"POSITION": 0}, "indices": 1}
+    primitive = {"attributes": {"POSITION": 0, **(attributes or {})}, "indices": 1, **(primitive or {})}
     if mode is not None:
         primitive["mode"] = mode
     scene = {

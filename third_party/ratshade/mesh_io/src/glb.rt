@@ -955,7 +955,9 @@ fn append_primitive(
     let tan_acc_opt = doc
         .obj_get(attrs_id, b"TANGENT")
         .and_then(|v| doc.as_usize(v))
-        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None });
+        .and_then(|i| if i < accessors.len() { Some(accessors[i]) } else { None })
+        // Nothing here is drawn by them, so they are no reason to refuse a file.
+        .filter(|tangents| !tangents.is_sparse);
 
     let mat_id = match doc.obj_get(prim_id, b"material").and_then(|v| doc.as_usize(v)) {
         Some(i) if i < materials.len() => i,
@@ -965,6 +967,10 @@ fn append_primitive(
             idx
         }
     };
+
+    // Without an image, its places say nothing.
+    let has_image = materials[mat_id].base_color_tex.is_some();
+    let uv_acc_opt = uv_acc_opt.filter(|places| has_image || !places.is_sparse);
 
     let (nrm_mat, neg_det) = mat4_normal_mat3(world);
     let vcount = pos_acc.count;

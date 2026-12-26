@@ -1,11 +1,14 @@
 """Checks what the program makes of a file: the colours of each kind of photo and the eight ways to hold a camera against Pillow, the
-kinds of faces in a GLB, what it says of files that it can't show, and that no damaged file breaks it or makes it hang.
+kinds of faces in a GLB, what it says of files that it can't show, and that no damaged file breaks it or makes it hang. Also that the
+sums of the copied code are those of the files.
 
     check_files.py path/to/turnabout [how many damaged files]
 """
 
+import hashlib
 import io
 import os
+import re
 import random
 import resource
 import struct
@@ -22,7 +25,8 @@ from check_redraw import Run
 from glb import write_glb
 
 PROGRAM = os.path.abspath(sys.argv[1])
-SAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "samples")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+SAMPLES = os.path.join(ROOT, "samples")
 DAMAGED = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
 COLOURS = [(200, 30, 30), (30, 180, 40), (40, 60, 220), (230, 220, 60)]
 SIZE = (40, 20)
@@ -61,6 +65,23 @@ def shown(name):
 
 def quarters(at, width, height):
     return [at(int(x * width), int(y * height)) for y in (0.25, 0.75) for x in (0.25, 0.75)]
+
+
+def check_copies():
+    """The page about the copied code has a sum for each file of it, and the right one."""
+    folder = os.path.join(ROOT, "third_party")
+    with open(os.path.join(folder, "README.md")) as page:
+        told = {name: digest for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)", page.read(), re.MULTILINE)}
+    found = {}
+    for place, _, names in os.walk(os.path.join(folder, "ratshade")):
+        for name in names:
+            if name != "BUILD.bazel":
+                path = os.path.join(place, name)
+                with open(path, "rb") as file:
+                    found[os.path.relpath(path, folder)] = hashlib.sha256(file.read()).hexdigest()
+    wrong = sorted(name for name in told.keys() | found.keys() if told.get(name) != found.get(name))
+    check(found and not wrong, f"third_party/README.md has another sum for {wrong}")
+    print(f"the sums of {len(found)} copied files are right")
 
 
 def check_photo(name, kind):
@@ -180,9 +201,16 @@ def check_models():
     unused = {"componentType": 5126, "count": 4, "type": "VEC3", "sparse": elsewhere}
     write_glb("unused.glb", square, [0, 1, 2, 0, 2, 3], more={"accessors": [unused]})
     is_square("unused.glb", "one with sparse numbers that no face needs")
+    for name, kind in [("TANGENT", "VEC4"), ("TEXCOORD_0", "VEC2")]:
+        write_glb("unused.glb", square, [0, 1, 2, 0, 2, 3], attributes={name: 2}, more={"accessors": [{**unused, "type": kind}]})
+        is_square("unused.glb", f"one with sparse numbers for {name} and no image")
+    image = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+    write_glb("places.glb", square, [0, 1, 2], primitive={"material": 0}, attributes={"TEXCOORD_0": 2},
+              more={"accessors": [{**unused, "type": "VEC2"}], "materials": [image]})
     write_glb("points.glb", square, [0, 1, 2, 3], mode=0)
     write_glb("odd.glb", square, [0, 1, 2], mode=7)
-    for name, words in [("sparse.glb", b"uses a part of GLB that I cannot read"), ("points.glb", b"no faces in it"),
+    for name, words in [("sparse.glb", b"uses a part of GLB that I cannot read"),
+                        ("places.glb", b"uses a part of GLB that I cannot read"), ("points.glb", b"no faces in it"),
                         ("odd.glb", b"broken GLB file")]:
         answer = printed(name)
         check(answer.returncode == 1 and words in answer.stderr, f"{name} gives {answer}")
@@ -295,6 +323,7 @@ def check_damaged():
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
+        check_copies()
         os.chdir(folder)
         check_photos()
         check_models()
