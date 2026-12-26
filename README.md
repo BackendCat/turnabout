@@ -156,8 +156,11 @@ and any project dependencies. It checks a temporary copy.
 The clone stays read-only. Build outputs go away on exit.
 
 This checks keys, photo, shell, room and y4m with raisedot 0.3.1.
-The child process wrapper and the application are outside the proof.
-To build and test those too, follow the steps below.
+The child process wrapper, the application and the copied image and model
+readers are outside the proof. Building `//...`
+also requests standalone proofs for the two readers. Those checks fail
+because the copies lack the proofs.
+The following checks build the application and exercise the readers through it.
 
 Get Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, already built from [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) or [from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), and [raisedot](https://github.com/BackendCat/raisedot) 0.3.1. Then:
 
@@ -185,3 +188,5 @@ Did it find something, or miss something? [Tell us](https://github.com/BackendCa
 ## License
 
 [MIT](LICENSE)
+
+AI agents (Claude and Codex) wrote the code, the proofs and the texts. [docs/guarantees.md](docs/guarantees.md) says what is proved, what is tested and what is trusted.

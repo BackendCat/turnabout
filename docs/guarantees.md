@@ -11,10 +11,14 @@ A program that refuses every file would keep most rows. So: the files in `sample
 | Step | Check |
 |---|---|
 | Compressed bytes to pixels | Tested. Trust the decoders, ffmpeg, and the application that supplies their buffers. |
-| Film bytes to planes | Proved in `y4m`. `Frames::take` preserves the input bound and fills exactly one frame on completion. Other calls leave the last frame intact. `picture` writes only within the output dimensions. `Planes::of` clips slices to the bytes present. Half sizes round up on each axis. |
-| Camera orientation to pixels | Proved in `photo`. `Turn::applied` gets the output dimensions and both ends of each pixel copy in bounds, for all 16-bit sizes. Allocation can still fail. |
+| Film bytes to planes | Proved in `y4m`. The byte count returned by `Frames::take` fits the input. If the pending bytes fit a frame they still fit after the call. On completion the frame is exactly that size and consists of the old pending bytes plus the consumed prefix. Otherwise the last frame stays intact. `Planes::of` takes up to one luma plane, then up to one blue chroma plane and gives red the rest. Half sizes round up. `picture` has positive dimensions and calls `paint` with coordinates in bounds. |
+| Camera orientation to pixels | Proved in `photo`. `Turn::applied` gets the output dimensions and both ends of each pixel copy in bounds, for all 16-bit sizes. Allocation can still fail. The proof does not check the choice of mirror or rotation. |
 | Names and errors to text | Proved in raisedot for `one_column`. Proved in `shell` that `diagnostic` returns exactly the input bytes if and only if the text is UTF-8 without C0, DEL or C1 controls except LF. The final check includes the suggested command. |
 | Text to device | Application calls are outside the proof. Tests exercise names. Trust UTF-8 decoding and the terminal. The renderer sends its own control sequences. |
+
+These checks allow a reader that never finishes a frame or drops bytes
+on earlier calls. They also allow a loop that skips pixels. The tests below
+check actual pictures and playback.
 
 ## Promises
 
@@ -87,7 +91,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 
 - **ffmpeg.** It reads the file with your rights. A fault in it is a fault here, so keep it up to date.
 - **raisedot** for what the terminal shows, and that the terminal draws Braille, blocks and Latin letters in one column.
-- **The readers of ratshade.** Their proofs were not taken over.
+- **The readers of ratshade.** The copied GLB, OBJ, STL, JPEG and PNG readers lack their proofs. Building their standalone proof targets fails. The application links them unchecked.
 - **Rattle's compiler and musl.** The program needs a processor with x86-64-v3.
 - **GitHub** for the program that you download. The sum beside it shows only that it arrived whole. The signature says which source and which workflow of this repository made it, and nothing about proofs.
 
