@@ -8,7 +8,7 @@ rectangle "<b>open</b>\n$dim("one reader for each format")" as Open
 rectangle "<b>Lightbox</b>\n$dim("moves over a photo")" as Lightbox
 rectangle "<b>Turntable</b>\n$dim("turns a model")" as Turntable
 rectangle "<b>Film</b>\n$dim("shows the frame that is due")" as Film
-rectangle "<b>raisedot</b>\n$dim("pictures as cells,")\n$dim("only the changed ones")" as Raisedot
+rectangle "<b>raisedot</b>\n$dim("pictures as cells,")\n$dim("full or partial frames")" as Raisedot
 rectangle "<b>pixels</b>\n$dim("pictures as images")" as Pixels
 rectangle "<b>Stage</b>\n$dim("up to about 30 redraws per second")" as Stage
 rectangle "<b>keys</b>\n$dim("what was pressed or dragged")" as Keys
