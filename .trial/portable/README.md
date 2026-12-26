@@ -1,6 +1,6 @@
 # Optional native builds
 
-One adapter serves all ten repositories. It covers specific source trees
+One adapter serves all eleven repositories. It covers specific source trees
 and dependency versions. It does not implement the Rattle language.
 Keep the Rattle build, Action downloads and hook pins separate.
 
@@ -60,7 +60,7 @@ normalization. It records the corpus digest and rows of status and two
 hex strings. Negative status means a signal. A closed pipe stands in for
 /dev/full on macOS. Only Linux accepts arbitrary byte names.
 
-The independent unproved.yml tag run records fresh answers from its proved archive on x86 Linux.
+The independent unproved.yml tag run records fresh answers from its reference archive on x86 Linux.
 It also runs the installed examples. examples.py fetches pinned public
 test inputs for evtx and sigma-hits. No Sigma rules enter an archive.
 Each target checks its own unpacked archive, with overflow checks on.
@@ -95,3 +95,18 @@ Make native and both gate jobs depend directly on that job and pass
 Pin the three actions and reference together. A new answers job starts a
 new group. Retrying one native job keeps its successful siblings.
 Older workflows need a pin and wiring update. Rerun those in full.
+
+## Turnabout
+
+The Linux application itself is built without proofs. Its build checks
+selected Rattle libraries. The optional binaries have no proofs.
+Use the pinned raisedot checkout and the checked libc source from
+viewer.py. Review the two native Rust modules alongside the substitutions.
+They implement signals, the terminal and the decoder process on each OS.
+The mesh reader decodes embedded textures sequentially.
+
+Instead of a command corpus the viewer uses tests/portable.py. It checks
+the installed sample files, version warning, notices, closed output,
+static frames and interactive redraws against the Linux archive. It also
+checks raw mode, keyboard and mouse events, signal exits and the terminal
+helper. It reports throughput without treating machine speed as a gate.

@@ -122,7 +122,7 @@ def session(program, end, model=True, fps=None):
             while monotonic() - start < 4:
                 count += receive(END).count(END)
             rate = count / (monotonic() - start)
-            print(f"{args[-1].name if not model else 'donut'} 110x34 {fps} {rate:.2f} frames/s", flush=True)
+            print(f"{'knot' if not model else 'donut'} 110x34 {fps} {rate:.2f} frames/s", flush=True)
         elif end == b"q":
             result["stopped"] = draw(b" r")
             resize(slave, 83, 27)
