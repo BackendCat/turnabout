@@ -116,6 +116,9 @@ pub struct Session {
     unsent: Vec<u8>,
     /// How much of `unsent` has gone out.
     sent: usize,
+    asked_at: Instant,
+    /// When something came from the terminal for the last time.
+    heard_at: Instant,
 }
 
 /// What the terminal has of this program besides its settings.
@@ -126,6 +129,8 @@ struct Traces {
     has_images: bool,
     /// Whether it was asked something and has not answered.
     is_asked: bool,
+    /// Whether its answers take longer than there is time for at the end. One more would only land at the prompt.
+    is_slow: bool,
 }
 
 /// The signals that end the program or change the window. From the first call on they wait until they are asked for, so none of
@@ -161,7 +166,7 @@ impl Session {
         let signals = signals()?;
         // A panic runs no destructor.
         panic::set_hook(Box::new(move |info| {
-            restore(terminal, before, Traces { has_screen: true, has_images: !is_within_another(), is_asked: false });
+            restore(terminal, before, Traces { has_screen: true, has_images: !is_within_another(), is_asked: false, is_slow: false });
             complain(&info.to_string());
         }));
 
@@ -172,8 +177,9 @@ impl Session {
         raw[WAIT_TENTHS] = 0;
         raw[LEAST_BYTES] = 0;
         checked(linux::ioctl_tcgets(terminal, TCSETS, &mut raw))?;
-        let traces = Traces { has_screen: false, has_images: false, is_asked: false };
-        Ok(Session { terminal, before, raw, is_shared, signals, traces, unsent: Vec::new(), sent: 0 })
+        let traces = Traces { has_screen: false, has_images: false, is_asked: false, is_slow: false };
+        let now = Instant::now();
+        Ok(Session { terminal, before, raw, is_shared, signals, traces, unsent: Vec::new(), sent: 0, asked_at: now, heard_at: now })
     }
 
     /// Changes to a screen of its own, and asks for the mouse.
@@ -190,6 +196,7 @@ impl Session {
             return;
         }
         self.traces.is_asked = true;
+        self.asked_at = Instant::now();
         self.send(pixels::QUESTION);
         self.send(ATTRIBUTES_QUESTION);
     }
@@ -197,6 +204,7 @@ impl Session {
     /// For the answer to that.
     pub fn has_answered(&mut self) {
         self.traces.is_asked = false;
+        self.traces.is_slow = self.heard_at.saturating_duration_since(self.asked_at) > LAST_ANSWER;
     }
 
     /// Adds text with an image to what goes out.
@@ -242,6 +250,7 @@ impl Session {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the terminal is gone"));
             }
             bytes.extend_from_slice(&chunk[..count]);
+            self.heard_at = Instant::now();
         }
         Ok(Woken::ToGoOn)
     }
@@ -280,9 +289,11 @@ fn restore(terminal: u32, before: Settings, traces: Traces) {
         text.push_str(MOUSE_OFF);
         text.push_str(Screen::LEAVE);
         // The moves of the mouse that are on their way come before the answer.
-        text.push_str(ATTRIBUTES_QUESTION);
+        if !traces.is_slow {
+            text.push_str(ATTRIBUTES_QUESTION);
+        }
         deliver(terminal, text.as_bytes());
-        hear_out(terminal, if traces.is_asked { 2 } else { 1 });
+        hear_out(terminal, traces.is_asked as u32 + !traces.is_slow as u32);
         let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCIFLUSH);
     }
     let mut before = before;
@@ -293,7 +304,7 @@ fn restore(terminal: u32, before: Settings, traces: Traces) {
 fn hear_out(terminal: u32, mut missing: u32) {
     let end = Instant::now() + LAST_ANSWER;
     let mut bytes = Vec::new();
-    loop {
+    while missing > 0 {
         let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
         if left == 0 || answers([(terminal, READABLE)], left).is_none() {
             return;
@@ -307,10 +318,7 @@ fn hear_out(terminal: u32, mut missing: u32) {
         while let Some((event, used)) = first_event(&bytes) {
             bytes.drain(..used);
             if event == Event::Attributes {
-                missing -= 1;
-            }
-            if missing == 0 {
-                return;
+                missing = missing.saturating_sub(1);
             }
         }
     }

@@ -206,7 +206,8 @@ def check_small_windows():
 
 
 def left_at_prompt(name, size, keys, answers):
-    """What a shell would read after the program: some bytes may come late, as over a slow line."""
+    """What a shell would read after the program, and how often that asked what the terminal is. `answers` are pairs of a wait and what
+    comes then, as over a slow line."""
     line = '"$0" "$1"; stty -icanon -echo min 0 time 5; printf READY; dd bs=1000 count=1 2> /dev/null | od -An -c'
     child, host = pty.fork()
     if child == 0:
@@ -230,11 +231,10 @@ def left_at_prompt(name, size, keys, answers):
         time.sleep(delay)
         os.write(host, answer)
     read_until(b"READY", 3)
-    start = len(text)
     read_until(b"\0", 1.5)
     os.close(host)
     os.waitpid(child, 0)
-    return text[start:].split(b"READY")[-1].decode().strip()
+    return text.split(b"READY")[-1].decode().strip(), text.count(b"\x1b[c")
 
 
 def check_answers():
@@ -246,9 +246,13 @@ def check_answers():
         ("lake.jpg", b"q", [(0.1, YES + ATTRIBUTES), (0.02, ATTRIBUTES)]),
         ("donut.glb", ATTRIBUTES + drag + b"q" + drag * 20, []),
         ("donut.glb", ATTRIBUTES + drag + b"q", [(0.06, drag), (0.06, drag + ATTRIBUTES)]),
+        ("donut.glb", ATTRIBUTES, [(0.5, drag + b"q"), (0.06, drag), (0.06, drag + ATTRIBUTES)]),
     ]:
-        left = left_at_prompt(name, (90, 30), keys, answers)
+        left, _ = left_at_prompt(name, (90, 30), keys, answers)
         check(not left, f"after {keys!r} and then {answers} the shell gets {left}")
+    # Its answer to a last question would come when the program is gone.
+    left, questions = left_at_prompt("donut.glb", (90, 30), b"", [(0.4, YES + ATTRIBUTES), (0.4, b"q")])
+    check(not left and questions == 1, f"a slow terminal is asked {questions} times, and the shell gets {left}")
     print("nothing that the terminal says is left for the shell")
 
 
