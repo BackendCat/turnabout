@@ -31,7 +31,7 @@ CASES = [
     ("turnabout/src/terminal.rs", "?1006h", "?1006l", "?1002h"),
     ("turnabout/src/turntable.rs", "from_column as f32", "column as f32", "hashes == expected"),
     ("raisedot/src/screen.rs", "self.number(colour.red as u32)", "self.number(colour.blue as u32)", "hashes == expected"),
-    ("turnabout/src/ffmpeg.rs", "-protocol_whitelist file", "-protocol_whitelist http", "p.returncode == status"),
+    ("turnabout/src/ffmpeg.rs", "-protocol_whitelist file -i file:", "-protocol_whitelist http -i file:", "p.returncode == status"),
     (STAGE, "Event::Key(CTRL_C) |", "Event::Key(42) |", "marker in data"),
     (STAGE, "Event::Key(b'q') |", "Event::Key(b'Q') |", "marker in data"),
 ]
