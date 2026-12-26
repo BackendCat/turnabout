@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 - 2026-12-26
+
+Use `--plain` to write a single ASCII frame without terminal escapes. Existing output modes stay the same.
+
 ## 0.2.2 - 2026-12-26
 
 `--licenses` also gives the texts of bumpalo, crossbeam, fdlibm, flume, memchr and rustix, which were missing. Beside the single file `turnabout` there is an archive with the program, its documents and the licences.

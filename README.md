@@ -26,11 +26,11 @@ Recorded in Konsole.
 
 ## Try it
 
-The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout-0.2.2-linux-x86_64.tar.gz) comes with the README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout-0.2.2-linux-x86_64.tar.gz.sha256).
+The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout-0.3.0-linux-x86_64.tar.gz) comes with the README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout-0.3.0-linux-x86_64.tar.gz.sha256).
 
 <!-- script -->
 ```sh
-curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.2.2/turnabout{,.sha256}" &&
+curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout{,.sha256}" &&
   sha256sum -c turnabout.sha256 &&
   chmod +x turnabout &&
   ./turnabout
@@ -90,6 +90,10 @@ ffmpeg -nostdin -v fatal -ss 12:30 -i film.mp4 -pix_fmt yuv420p -f yuv4mpegpipe 
 Without `-nostdin`, `ffmpeg` takes some of the keys that you press. `-v fatal` stops it from writing over the picture; if none comes, leave it out to see why. A film from a pipe only goes forward.
 
 ## In a script
+
+For a file preview or a log, `./turnabout --plain --size 36x12` writes one ASCII picture.
+It keeps trailing spaces and ends each row with LF. It works with `--as ascii` and refuses other looks.
+The existing `--print --as ascii` still includes colour codes.
 
 `--print` prints once and leaves, and so does a run without a terminal, as in a pipe. `--size` gives the columns and rows:
 
