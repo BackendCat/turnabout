@@ -176,7 +176,7 @@ bazel build //room //app:turnabout
 (for check in redraw files ends film; do python3 tools/check_$check.py bazel-bin/app/turnabout || exit 1; done)
 ```
 
-Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and builds it with your `gcc` and `make`. The checks need Python with [Pillow](https://pypi.org/project/pillow/), `ffmpeg` and `tmux`. For the film check, `ffmpeg -h full` must list `-fps_mode`.
+Bazel builds [musl](https://musl.libc.org), a C library, with your `gcc` and `make`. Checks need Python with [Pillow](https://pypi.org/project/pillow/) and `ffmpeg` with `-fps_mode` in `ffmpeg -h full`. Install `tmux` for the pane name test.
 
 [The architecture page](docs/architecture/overview.md) shows the parts and what each is for.
 
