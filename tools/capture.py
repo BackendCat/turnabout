@@ -86,6 +86,20 @@ class Terminal:
             size = 1 if data[at] < 0x80 else 2 if data[at] < 0xE0 else 3 if data[at] < 0xF0 else 4
             if at + size > len(data):
                 return data[at:]
+            # A flush can split the last glyph as well as a control sequence.
+            # Only discard a valid UTF-8 prefix cut off by the exit marker.
+            if self.is_ending and size > 1:
+                cut = data.find(b"\x1b", at + 1, at + size)
+                if cut >= 0:
+                    if cut + 1 == len(data):
+                        return data[at:]
+                    if data[cut:cut + 2] == b"\x1b\\":
+                        try:
+                            data[at:cut].decode()
+                        except UnicodeDecodeError as error:
+                            if error.reason == "unexpected end of data" and error.start == 0:
+                                at = cut
+                                continue
             self.put(data[at:at + size].decode())
             at += size
         return b""
