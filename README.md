@@ -13,22 +13,24 @@ This is Konsole, filmed as it is.
 
 ## Try it
 
+<!-- script -->
 ```sh
-curl -LO "https://github.com/BackendCat/turnabout/releases/latest/download/turnabout{,.sha256}"
-sha256sum -c turnabout.sha256
-chmod +x turnabout
-./turnabout
+curl -fLO "https://github.com/BackendCat/turnabout/releases/latest/download/turnabout{,.sha256}" &&
+  sha256sum -c turnabout.sha256 &&
+  chmod +x turnabout &&
+  ./turnabout
 ```
+<!-- answer on the screen -->
 
-`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether GitHub built it from this repository. [This workflow](.github/workflows/release.yml) does.
-
-Without a file it shows a knot. Then give it one of yours:
+Without a file it shows a knot that turns: drag it, and leave with `q`. Then give it one of yours:
 
 ```sh
 ./turnabout model.glb       # a model: GLB, OBJ, STL
 ./turnabout photo.jpg       # a photo: PNG, JPEG
 ./turnabout film.mp4        # a film, without sound: most that your ffmpeg reads
 ```
+
+`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether GitHub built it from this repository. [This workflow](.github/workflows/release.yml) does.
 
 | Do | To |
 |---|---|
@@ -76,9 +78,28 @@ Without `-nostdin`, `ffmpeg` takes some of the keys that you press. `-v fatal` s
 
 `--print` prints once and leaves, and so does a run without a terminal, as in a pipe. `--size` gives the columns and rows:
 
+<!-- script -->
 ```sh
-./turnabout --print --as ascii --size 60x22 samples/rocket.glb
+./turnabout --print --as ascii --size 36x12
 ```
+
+<!-- output -->
+```text
+
+            .=+++=-:
+          +#*=-::::-=:
+        -*-:.  #+: ...::
+        +::   -*=   -:.=-
+        -.:   **- -=-. **.
+         ..::%*: -..   %#.
+           -%=.=+=:   +%=
+           *-. -+:--===:
+          :-.:**-
+            ...
+
+```
+
+That is the knot again, in colour on your screen. Name a file at the end to print that instead, such as [the rocket](samples/rocket.glb) of this repository.
 
 The status is 0 if there was something to show, 1 if not, and 128 and the signal's number after a signal. A damaged file may still show, and of a film only the first picture is tried. For a name that starts with `--`, write `./` before it.
 
