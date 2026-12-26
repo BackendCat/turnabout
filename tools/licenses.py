@@ -20,7 +20,7 @@ OWN = [
     ("musl, a library for C (https://musl.libc.org)", "third_party/musl/COPYRIGHT"),
     ("The standard library of Rattle (https://github.com/anthropics/rattle)", "third_party/rattle/LICENSE"),
 ]
-IS_NOTICE = re.compile(r"(LICENSE|LICENCE|NOTICE|COPYING|COPYRIGHT|AUTHORS|CREDITS)([-._][\w.-]*)?", re.IGNORECASE)
+IS_NOTICE = re.compile(r"(UNLICENSE|LICENSE|LICENCE|NOTICE|COPYING|COPYRIGHT|AUTHORS|CREDITS)([-._][\w.-]*)?", re.IGNORECASE)
 
 
 def library_entries(notice):
@@ -34,8 +34,12 @@ def library_entries(notice):
     return "\n\n\n".join(kept)
 
 
-def license_files(library):
+def license_files(rattle):
+    library = rattle / "library"
     folders = [place for parent in library.rglob("third_party") for place in parent.iterdir() if place.is_dir()]
+    # Rattle's NOTICE also names projects whose licences live outside library/.
+    for name in ("bumpalo", "crossbeam", "fdlibm", "flume", "rustix"):
+        folders.append(rattle / "third_party" / name)
     for folder in sorted(folders):
         yield from sorted(file for file in folder.iterdir() if file.is_file() and IS_NOTICE.fullmatch(file.name))
 
@@ -47,7 +51,7 @@ parts.append("Rattle's own notice\n\n" + (rattle.parent / "NOTICE").read_text().
 parts.append("From Rattle's list of the works that it adapts or follows: what concerns the library\n\n" + entries)
 
 names, texts = {}, {}
-for file in license_files(rattle / "library"):
+for file in license_files(rattle):
     text = file.read_text().strip("\n")
     key = " ".join(text.split())
     names.setdefault(key, []).append(str(file.relative_to(rattle)))
