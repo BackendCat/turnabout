@@ -11,6 +11,15 @@ mv .scratch/release "$work/first"
 (umask 077; TAR_OPTIONS=--format=posix GZIP=-1 POSIXLY_CORRECT=1 tools/release.sh "$@")
 diff -r "$work/first" .scratch/release
 assets=$PWD/.scratch/release
+first=$work/first/$name.tar.gz
+tools/compare-archives.sh "$first" "$assets/$name.tar.gz"
+# Change just one byte of the gzip timestamp. All members still match.
+printf '\001' | dd of="$first" bs=1 seek=4 conv=notrunc status=none
+if tools/compare-archives.sh "$first" "$assets/$name.tar.gz" > "$work/report"; then
+  echo "the comparison missed a changed byte" >&2
+  exit 1
+fi
+grep -qF "$(sha256sum "$first")" "$work/report"
 (cd "$assets" && sha256sum -c "$name.tar.gz.sha256")
 mkdir "$work/empty" "$work/home"
 tar -xf "$assets/$name.tar.gz" -C "$work/empty"

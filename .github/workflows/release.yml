@@ -15,9 +15,28 @@ jobs:
       contents: read
     uses: ./.github/workflows/build.yml
 
+  compare:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Free disk for the second build
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+      - name: Rebuild and compare with the archive from ubuntu-latest
+        run: tools/compare-release.sh "$RUNNER_TEMP"/release/*.tar.gz
+
   # Jobs of their own, so that no code of the build or of its tests runs where these rights are.
   attest:
-    needs: build
+    needs: compare
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
