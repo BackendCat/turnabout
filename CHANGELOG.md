@@ -2,7 +2,7 @@
 
 ## 0.2.2 - 2026-12-26
 
-The archive includes the program, its documents and licence texts. The separate program is still available. Its `--licenses` output now includes the texts kept outside Rattle's library.
+`--licenses` also gives the texts of bumpalo, crossbeam, fdlibm, flume, memchr and rustix, which were missing. Beside the single file `turnabout` there is an archive with the program, its documents and the licences.
 
 ## 0.2.1
 
