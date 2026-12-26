@@ -90,7 +90,7 @@ To start later, put `-ss` before `-i`.
 ffmpeg -nostdin -v fatal -ss 12:30 -i film.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - | ./turnabout -
 ```
 
-Without `-nostdin`, `ffmpeg` takes some of the keys that you press. `-v fatal` stops it from writing over the picture; if none comes, leave it out to see why. A film from a pipe only goes forward.
+`-nostdin` keeps `ffmpeg` from taking keys. `-v fatal` hides progress and most messages. Fatal errors still appear. Omit it for details. A pipe only plays forward.
 
 ## In a script
 
