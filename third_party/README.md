@@ -10,7 +10,7 @@ What is different here:
 - Only the formats that this program was tried with on real files: PNG and JPEG in `img_dec`, GLB, OBJ and STL in `mesh_io`.
   ratshade itself reads more: BMP, TGA, HDR, PLY, FBX, BLEND and glTF as text.
 - `glb.rt` lost its half for glTF as text, and with it every access to files. The two `lib.rt` name what is left.
-- Memory is counted before it is taken: `decode_image` and the parsers take a `Room`, and "too large" is an error of its own.
+- `decode_image` and the parsers use a shared `Room` to estimate memory use. "Too large" is an error of its own.
   Accessors are checked to lie in the file before room is made for them. The limit of 16,384 pixels on a side is gone.
 - A material says whether the file names it, so that white is not taken for no colour.
 - `glb.rt` also reads strips and fans, and refuses numbers that are stored as `sparse` where a face needs them. It skipped both.

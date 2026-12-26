@@ -32,7 +32,7 @@ A film can come through standard input, so the keys can't. They are read from th
 | `app/src/stage.rt` | the loop, the line with the keys, and the look |
 | `app/src/watch.rt` | what was typed and not yet taken, and the look at it while a picture is drawn |
 | `app/src/terminal.rt` | the only file that changes the terminal: its size, raw mode, signals, and the way back |
-| `room` | how much memory a file and the view of it may still take |
+| `room` | the remaining budget for a file and its view |
 | `child` | another program with its output in a pipe, through C's `posix_spawnp` |
 | `keys` | the bytes of a terminal as keys, drags and turns of the wheel |
 | `photo` | turns a photo the way the camera was held (Exif) |
@@ -57,7 +57,7 @@ From outside come [raisedot](https://github.com/BackendCat/raisedot), which draw
 - **Images replace each other.** A new image is sent under another number, and the old one is taken away only then. So nothing flickers.
 - **One way back.** Raw mode, the mouse and the second screen belong to one value, `Session`. Its end undoes all three, whether the loop ends by a key, an error or a signal; a panic, which skips such ends, calls the same function.
 - **Nothing waits for the terminal.** It may stop reading at any time. So the program opens it once more for itself, sends only what is taken at once, and draws the next frame only when the last one is gone. The way back throws away what was not read.
-- **Memory estimates.** The readers and the view share a budget in `room`. For example, before copying any GLB textures, the viewer counts the rectangle that each material's image must fit into. The budget covers estimates for large buffers. It does not track every allocation or include the lines of a model or `ffmpeg`.
+- **Memory estimates.** The readers and the view share a budget in `room`. The GLB reader counts each extra copy of a decoded image before it makes one. Later, before making the smaller images for the materials, the viewer counts the rectangle each must fit into. The budget covers estimates for large buffers. It does not track every allocation or include the lines of a model or `ffmpeg`.
 - **Few proofs here.** The standard library's contract refuses the call that turns off line editing, so the program is built without proofs. The copied readers came without theirs, and no proof reaches the C library that `child` calls. `keys`, `photo`, `room`, `shell` and `y4m` build with proofs: they return and do not panic. What a terminal shows after an update is proved in raisedot.
 
 ## Checks
