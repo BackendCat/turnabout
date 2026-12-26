@@ -9,11 +9,11 @@ The [Rattle](https://github.com/anthropics/rattle) viewer is built without proof
 [![platform: x86-64-v3 Linux](https://img.shields.io/badge/platform-x86--64--v3%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. Films also need `ffmpeg`.
+[Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. [Mac, ARM Linux and older PCs](docs/portable.md) have optional unproved archives. Films also need `ffmpeg`.
 
 ## Example
 
-Run `./turnabout` for a knot, or [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into `samples/`.
+Run `./turnabout` for a knot. The archives include the donut. With the single file, [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into `samples/`.
 Drag to turn it, press `m` to [switch views](#looks) and `q` to quit.
 
 ```sh
@@ -26,11 +26,11 @@ Recorded in Konsole.
 
 ## Try it
 
-The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout-0.3.0-linux-x86_64.tar.gz) comes with the README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout-0.3.0-linux-x86_64.tar.gz.sha256).
+The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout-0.3.1-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout-0.3.1-linux-x86_64.tar.gz.sha256).
 
 <!-- script -->
 ```sh
-curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.0/turnabout{,.sha256}" &&
+curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout{,.sha256}" &&
   sha256sum -c turnabout.sha256 &&
   chmod +x turnabout &&
   ./turnabout
@@ -129,7 +129,7 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 ## Limits
 
 - On one Linux builder, `--print --size 120x40` for a 48 megapixel RGB PNG took 1.03 seconds and 327 MiB.
-- It needs a processor with x86-64-v3: most from Intel since 2013 and AMD since 2015.
+- The regular Linux download needs x86-64-v3, available on most processors from Intel since 2013 and AMD since 2015.
 - The Rattle compiler can check proofs. Separate checks prove that `keys`, `photo`, `shell`, `y4m` and four `Room` methods return without panic. [raisedot](https://github.com/BackendCat/raisedot) has proofs for drawing. The viewer as a whole has no proof verdict.
 - GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse numbers, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
 - PNG: not interlaced, and check sums are not looked at. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.

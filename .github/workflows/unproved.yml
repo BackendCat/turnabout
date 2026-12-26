@@ -1,0 +1,108 @@
+name: Optional unproved archives
+
+# This tag workflow waits for the Linux draft. release.yml never waits for it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  tag-reference:
+    if: github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: BackendCat/rattle-prebuilt/portable/reference@010210629eb79654d88816d2c0f30f34929f7017
+        with:
+          token: ${{ github.token }}
+
+  # These jobs begin only after the Linux draft exists.
+  answers:
+    needs: tag-reference
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      answers: ${{ steps.record.outputs.answers }}
+    permissions:
+      contents: read
+    steps:
+      - id: record
+        uses: BackendCat/rattle-prebuilt/portable@010210629eb79654d88816d2c0f30f34929f7017
+        with:
+          app: turnabout
+
+  native:
+    needs: answers
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: BackendCat/rattle-prebuilt/portable@010210629eb79654d88816d2c0f30f34929f7017
+        with:
+          app: turnabout
+          answers: ${{ needs.answers.outputs.answers }}
+          target: ${{ matrix.target }}
+
+  attest-extras:
+    needs: [answers, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - id: check
+        uses: BackendCat/rattle-prebuilt/portable/gate@010210629eb79654d88816d2c0f30f34929f7017
+        with:
+          name: turnabout
+          answers: ${{ needs.answers.outputs.answers }}
+          token: ${{ github.token }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: "checked/*-unproved.tar.gz"
+
+  attach-extras:
+    needs: [answers, attest-extras]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - id: check
+        uses: BackendCat/rattle-prebuilt/portable/gate@010210629eb79654d88816d2c0f30f34929f7017
+        with:
+          name: turnabout
+          answers: ${{ needs.answers.outputs.answers }}
+          token: ${{ github.token }}
+          draft: 'yes'
+      - name: Attach only the signed bytes to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ needs.attest-extras.outputs.digest }}
+          CHECKED: ${{ steps.check.outputs.digest }}
+        run: |
+          set -eu
+          [[ -n $SIGNED && $SIGNED == "$CHECKED" ]]
+          gh release upload "$GITHUB_REF_NAME" checked/*.tar.gz checked/*.sha256

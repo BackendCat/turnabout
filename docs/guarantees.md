@@ -1,6 +1,6 @@
 # What turnabout promises
 
-The rows are about version 0.3.0. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `shell` and `y4m` and the four methods of `Room`, which
+These rows cover the regular Linux build of version 0.3.1. Nothing in the [optional archives](portable.md) is proved. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `shell` and `y4m` and the four methods of `Room`, which
 AnTT checked to return and not to panic, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
 `src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
 
