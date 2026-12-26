@@ -62,7 +62,7 @@ check actual pictures and playback.
 | A picture that takes over a second is shown as far as it got, and the title says so. `--print` draws it whole | tests | `check_ends: check_large` |
 | A film runs in its own time, also with a changing number of frames a second | tests | `check_film: check_clock` |
 | A film that is too much for the computer drops frames rather than falls behind | nothing, tried by hand with 0.2.0 | |
-| A film has its colours, small or large, whatever range or depth it is stored in | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
+| Named films need correct colour tags. Without them ffmpeg can assume BT.601 even for HD. | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
 | A film from a phone stands upright | nothing, tried by hand with 0.2.0 | |
 | A jump shows its target frame. If it stalls, press an arrow again after a second. | tests | `check_film: check_jumps`, `check_bad_jumps` |
 | The title tells the end of a film from a break | tests | `check_film: check_breaks` |
