@@ -43,7 +43,7 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
 
       - name: Tests of the parts
-        run: bazel test --jobs=4 --local_resources=memory=12288 //child:all //keys:all //photo:all //shell:all //y4m:all
+        run: bazel test --jobs=4 --local_resources=memory=12288 //child:all //keys:all //photo:all //room:all //shell:all //y4m:all
 
       - name: Program
         run: bazel build --jobs=4 --local_resources=memory=12288 //room //app:turnabout

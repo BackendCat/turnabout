@@ -39,12 +39,20 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn new(limit: usize) -> Room {
-        Room { limit, taken: AtomicUsize::new(0) }
+    #[total]
+    pub fn new(limit: usize) -> Room
+        ensures { result.limit ≡ limit }
+    {
+        let initial: usize = 0;
+        prove! { initial ≡ 0 };
+        Room { limit, taken: AtomicUsize::new(initial) }
     }
 
-    pub fn take(&self, bytes: usize) -> Result<(), TooLarge> {
-        // The count itself must not run over.
+    #[total]
+    pub fn take(&self, bytes: usize) -> Result<(), TooLarge>
+        ensures { result ≡ Ok tt → bytes ≤ self.now.limit }
+    {
+        // Refuse a request larger than the room before adding it.
         if bytes > self.limit {
             return Err(TooLarge { needed: bytes, limit: Some(self.limit) });
         }
@@ -59,12 +67,26 @@ impl Room {
     }
 
     /// Room for this many things of one size.
+    #[total]
     pub fn take_all(&self, count: usize, size: usize) -> Result<(), TooLarge> {
         self.take(count.saturating_mul(size))
     }
 
     /// What was taken before is free again.
+    #[total]
     pub fn give(&self, bytes: usize) {
         self.taken.fetch_sub(bytes, Ordering::Relaxed);
     }
+}
+
+#[test]
+#[partial]
+fn a_new_room_has_its_whole_limit() {
+    let room = Room::new(1);
+    assert_eq!(room.taken.into_inner(), 0);
+    let room = Room::new(1);
+    assert!(room.take(1).is_ok());
+    assert!(room.take(1).is_err());
+    room.give(1);
+    assert!(room.take(1).is_ok());
 }

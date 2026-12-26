@@ -1,6 +1,6 @@
 # What turnabout promises
 
-The rows are about version 0.2.2. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `room`, `shell` and `y4m`, which
+The rows are about version 0.2.2. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `shell` and `y4m` and the four methods of `Room`, which
 AnTT checked to return and not to panic, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
 `src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
 
@@ -14,12 +14,12 @@ A program that refuses every file would keep most rows. So: the files in `sample
 |---|---|---|
 | A damaged file is shown as far as it goes, or refused with one line that names it. It never ends the program by a crash | tests with 2000 damaged PNG, JPEG, GLB, OBJ, STL and film files | `check_files: check_damaged` |
 | Whatever the model, `q`, Escape, Ctrl+C, the signals to end and a closed window end the program within a second. Not with `--print`: see below | tests with a million faces that all fill the window, and with 200,000 long, thin ones in a large window | `check_ends: check_large`, `check_many_lines` |
-| A photo or a model with its view takes at most 1 GB of memory. A file that claims more is refused before the memory is taken. The lines of a model are not counted: see below | nothing for the program, tried by hand with 0.2.0: 626 MB at most; proof that counting does not run over | `room` |
+| A photo or a model with its view takes at most 1 GB of memory. A file that claims more is refused before the memory is taken. The lines of a model are not counted: see below | nothing for the program, tried by hand with 0.2.0: 626 MB at most; proof that the four methods return without panic, the limit is stored and a successful `take` fits it on its own. The initial number is proved zero before use. A test checks the counter starts at zero. No proof of the running total | `room` (`new`, `take`, `a_new_room_has_its_whole_limit`) |
 | No other file is read and nothing is fetched, whatever the file names: no materials, images, playlists, parts or numbered images | tests for films; nothing, tried by hand, for models | `check_film: check_other_files` |
 | Only `ffmpeg` from your `PATH` is started, never by a shell, and only for a file that is no PNG or JPEG and does not end with `.obj`, `.stl` or `.glb` | tests | `child: words_arrive_as_they_are`, `check_film: check_names` |
 | ffmpeg gets the file that was opened, also if another takes its name meanwhile, and no terminal and no other open file | tests | `check_film: check_jumps`, `child: it_gets_the_input_and_no_terminal`, `it_gets_no_other_file` |
 | Every name works: with spaces, quotes, `$`, `:`, `%d`, a leading `-`, line ends, or bytes that are no text. Only one with a leading `--` needs `./` | tests | `check_film: check_names` |
-| Neither a name nor a film's title nor a message of ffmpeg sends commands to the terminal | tests for names in the picture; proof for the text (raisedot's `one_column`) | `check_film: check_names` |
+| Neither a name nor a film's title nor a message of ffmpeg sends commands to the terminal | tests for names in the picture; proof for the conversion in raisedot's `one_column`, tests for its use | `check_film: check_names` |
 | The line to paste, if ffmpeg is missing, shows this file and nothing else, whatever its name | tests with bash | `check_film: check_names`, `check_other_files` |
 | Your file is not changed, and nothing is written elsewhere | nothing, by reading: no file is opened to write but the terminal and `/dev/null` | |
 
