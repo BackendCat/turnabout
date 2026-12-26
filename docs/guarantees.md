@@ -47,7 +47,7 @@ check actual pictures and playback.
 | A pane of tmux keeps its name | tests in tmux | `check_ends: check_tmux` |
 | A closed window ends turnabout and ffmpeg | tests | `check_ends: check_large`, `check_film: check_closed_window` |
 | Normal exit stops `ffmpeg`. After `kill -9` a stalled decoder may survive. | tests | `check_film: check_ends`, `child: nothing_that_it_started_is_left` |
-| A terminal that has stopped reading does not hold the end up, and has its settings back | tests | `check_ends: check_deaf_terminal` |
+| Exit allows 400 ms for reset codes and 200 ms for replies before restoring settings. | tests | `check_ends: check_deaf_terminal` |
 
 **Look**
 
