@@ -77,13 +77,14 @@ A photo has no outline, so `lines` shows it as dots. With `--print`, `pixels` al
 
 The viewer reads GLB, OBJ, STL, PNG and JPEG directly. It cannot show text glTF or PLY as models. For other files, including `.gltf` and `.ply`, it starts `ffmpeg` from your `PATH` and stops it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If the jump fails, playback continues from the previous position.
 
-If there is no `ffmpeg`, you get a line for your file that shows it through a pipe, to paste into a shell such as Bash. A pipe also helps when the film is on another machine, or needs other options:
+Without `ffmpeg` you get a command to paste into Bash. A pipe also works across machines or with other options.
 
 ```sh
 ffmpeg -nostdin -v fatal -i film.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - | ./turnabout -
 ```
 
-To begin in the middle, put `-ss` with a time before `-i`:
+For a preview in a script, add `-frames:v 1` after `-i film.mp4` so `ffmpeg` stops with the viewer.
+To start later, put `-ss` before `-i`.
 
 ```sh
 ffmpeg -nostdin -v fatal -ss 12:30 -i film.mp4 -pix_fmt yuv420p -f yuv4mpegpipe - | ./turnabout -
