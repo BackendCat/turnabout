@@ -75,7 +75,7 @@ A photo has no outline, so `lines` shows it as dots. With `--print`, `pixels` al
 
 ## Films
 
-The viewer reads GLB, OBJ, STL, PNG and JPEG directly. It cannot show text glTF or PLY as models. For other files, including `.gltf` and `.ply`, it starts `ffmpeg` from your `PATH` and stops it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If the jump fails, playback continues from the previous position.
+The viewer reads GLB, OBJ, STL, PNG and JPEG directly. It cannot show text glTF or PLY as models. For other files, including `.gltf` and `.ply`, it starts `ffmpeg` from your `PATH` and stops it when you leave. Jumps restart it. On one laptop a jump took 0.1 to 0.4 seconds in 1080p and up to 0.8 in 4K. A failed jump leaves playback in place. If it stalls, press an arrow again after a second.
 
 Without `ffmpeg` you get a command to paste into Bash. A pipe also works across machines or with other options.
 

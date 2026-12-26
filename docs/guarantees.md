@@ -64,7 +64,7 @@ check actual pictures and playback.
 | A film that is too much for the computer drops frames rather than falls behind | nothing, tried by hand with 0.2.0 | |
 | A film has its colours, small or large, whatever range or depth it is stored in | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
 | A film from a phone stands upright | nothing, tried by hand with 0.2.0 | |
-| A jump shows the picture of its second. One that fails or hangs does no harm | tests | `check_film: check_jumps`, `check_bad_jumps` |
+| A jump shows its target frame. If it stalls, press an arrow again after a second. | tests | `check_film: check_jumps`, `check_bad_jumps` |
 | The title tells the end of a film from a break | tests | `check_film: check_breaks` |
 | After a change of size, the picture is the one of the new size without remains | tests with a model | `check_redraw: check` |
 | While nothing moves, it takes no processor time and sends nothing | tests with a photo and a stopped model | `check_ends: check_quiet` |
