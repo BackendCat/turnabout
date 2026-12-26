@@ -27,7 +27,7 @@ CASES = [
     (NATIVE, "w.ws_row, w.ws_col", "w.ws_col, w.ws_row", "hashes == expected"),
     (NATIVE, "raw.c_lflag &= !keys", "raw.c_lflag &= !(keys & !c::ECHO)", "raw[3]"),
     (NATIVE, "raw.c_iflag &= !input", "raw.c_iflag &= !c::ICRNL", "raw[0]"),
-    (NATIVE, "c::tcsetattr(1, c::TCSANOW, &before);", "", "termios.tcgetattr(slave) == before"),
+    (NATIVE, "c::tcsetattr(1, c::TCSANOW, &before);", "", "restored in (before, pending)"),
     ("turnabout/src/terminal.rs", "?1006h", "?1006l", "?1002h"),
     ("turnabout/src/turntable.rs", "from_column as f32", "column as f32", "hashes == expected"),
     ("raisedot/src/screen.rs", "self.number(colour.red as u32)", "self.number(colour.blue as u32)", "hashes == expected"),
