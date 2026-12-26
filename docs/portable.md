@@ -35,7 +35,7 @@ curl -fLO "$url/$file" &&
     --source-ref refs/tags/v0.3.4 \
     --signer-workflow BackendCat/turnabout/.github/workflows/unproved.yml &&
   tar -xzf "$file" &&
-  cd "$name" &&
+  cd "./$name" &&
   ./turnabout --version
 ```
 
