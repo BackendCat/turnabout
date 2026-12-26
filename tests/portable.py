@@ -72,7 +72,7 @@ def resize(slave, width, height):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
 
 
-def session(program, end, model=True, fps=None):
+def session(program, end, model=True, fps=None, takeover=False):
     master, slave = os.openpty()
     resize(slave, 110, 34)
     before = termios.tcgetattr(slave)
@@ -133,6 +133,16 @@ def session(program, end, model=True, fps=None):
             result["drag"] = draw(b"\x1b[<0;25;12M\x1b[<32;48;15M")
             result["look"] = draw(b"m")
             assert len(set(result.values())) == len(result)
+        if takeover:
+            # Simulate a shell that already started editing its next line.
+            # Keep echo and canonical input off, as readline does.
+            p.send_signal(signal.SIGSTOP)
+            assert os.WIFSTOPPED(os.waitpid(p.pid, os.WUNTRACED)[1])
+            editing = termios.tcgetattr(slave)
+            editing[3] |= termios.ISIG
+            editing[6][termios.VMIN] = 1
+            termios.tcsetattr(slave, termios.TCSANOW, editing)
+            editing = termios.tcgetattr(slave)
         if isinstance(end, bytes):
             os.write(master, end)
             code = 0
@@ -142,6 +152,9 @@ def session(program, end, model=True, fps=None):
         trailing = receive(LEAVE)
         assert b"\x1b[?1006l\x1b[?1002l" in trailing
         assert p.wait(timeout=3) == code, (end, p.returncode)
+        if takeover:
+            assert termios.tcgetattr(slave) == editing, "overwrote the shell's settings"
+            return result
         # Darwin marks input pending on the return to canonical mode.
         # Check every other flag now and the entire state after one line.
         pending = before.copy()
@@ -176,6 +189,8 @@ def compare(program, answers, record, measure=True):
     if record:
         answers.write_text(json.dumps(hashes, sort_keys=True) + "\n")
     else:
+        session(program, signal.SIGKILL, takeover=True)
+        print("kept the shell's editing mode", flush=True)
         expected = json.loads(answers.read_bytes())
         assert hashes == expected, [k for k in hashes.keys() | expected.keys() if hashes.get(k) != expected.get(k)]
     print(len(images), "exact frames", "recorded" if record else "matched", flush=True)
