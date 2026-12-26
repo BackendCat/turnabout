@@ -1,0 +1,17 @@
+-- A diagnostic is UTF-8. The only control character allowed is the
+-- newline between lines. In particular neither ESC nor CSI is allowed.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use encode_all
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Allowed : ℕ → Type 0
+Allowed c = (c ≡ 10) ⊎ ((32 ≤ c) × (c < 127)) ⊎ (160 ≤ c)
+
+abbrev pub Lines : List ℕ → Type 0
+Lines [] = Unit {0}
+Lines (c ∷ cs) = Allowed c × Lines cs
+
+abbrev pub Diagnostic : List ℕ → Type 0
+Diagnostic bytes = (cs : List ℕ) × (bytes ≡ encode_all cs) × Lines cs

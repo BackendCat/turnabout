@@ -1,10 +1,20 @@
 # What turnabout promises
 
 The rows are about version 0.2.2. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `shell` and `y4m` and the four methods of `Room`, which
-AnTT checked to return and not to panic, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
+AnTT checked for termination and absence of panics and for the contracts below, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
 `src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
 
 A program that refuses every file would keep most rows. So: the files in `samples/`, and films by ffmpeg, are shown.
+
+## From file and name to terminal
+
+| Step | Check |
+|---|---|
+| Compressed bytes to pixels | Tested. Trust the decoders, ffmpeg, and the application that supplies their buffers. |
+| Film bytes to planes | Proved in `y4m`. `Frames::take` preserves the input bound and fills exactly one frame on completion. `Planes::of` clips slices to the bytes present. Half sizes round up on each axis. |
+| Camera orientation to pixels | Proved in `photo`. `Turn::applied` gets the output dimensions and both ends of each pixel copy in bounds, for all 16-bit sizes. Allocation can still fail. |
+| Names and errors to text | Proved in raisedot for `one_column`. Proved in `shell` that `is_diagnostic` only passes UTF-8 without C0, DEL or C1 controls except LF. The final check includes the suggested command. |
+| Text to device | Application calls are outside the proof. Tests exercise names. Trust UTF-8 decoding and the terminal. The renderer sends its own control sequences. |
 
 ## Promises
 

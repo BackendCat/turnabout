@@ -379,9 +379,12 @@ pub fn complain(message: &str) {
     report(&format!("turnabout: {}\n", one_column(message)));
 }
 
-/// Prints text as it is on standard error. It goes nowhere if that is closed, and a terminal that has stopped reading is not
+/// Print complete diagnostic lines. Drop text with controls other than LF. A closed stream is ignored and a stalled terminal is not
 /// waited for.
 pub fn report(text: &str) {
+    if !shell::is_diagnostic(text) {
+        return;
+    }
     if io::stderr().is_terminal() {
         if let Ok(terminal) = opened(b"/proc/self/fd/2\0") {
             return deliver(terminal, text.as_bytes());

@@ -25,3 +25,14 @@ fn others_are_in_quotes() {
         assert_eq!(quoted(word), shown);
     }
 }
+
+#[test]
+#[partial]
+fn diagnostics_are_checked_after_formatting() {
+    assert!(crate::is_diagnostic("Москва 湖\nline two\n"));
+    assert!(!crate::is_diagnostic("name\x1b[0m"));
+    assert!(!crate::is_diagnostic("name\u{9b}0m"));
+    assert!(!crate::is_diagnostic("name\r"));
+    assert!(!crate::is_diagnostic("name\x7f"));
+    assert!(crate::is_diagnostic(&crate::quoted(b"bad\x1b[0m")));
+}

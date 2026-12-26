@@ -56,3 +56,24 @@ fn in_numbers(word: &[u8]) -> String {
     quoted.push('\'');
     quoted
 }
+
+/// Check the final diagnostic, including all substitutions. Allow line
+/// breaks, but no other C0, DEL or C1 character. Check Unicode values,
+/// since a continuation byte in a valid name can look like a control.
+pub fn is_diagnostic(text: &str) -> bool
+    ensures { result ≡ true → specs.Diagnostic text.now }
+{
+    for symbol in text.chars() {
+        if !allowed(symbol as u32) {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(always)]
+fn allowed(c: u32) -> bool
+    ensures { (result ≡ true → specs.Allowed c) × (specs.Allowed c → result ≡ true) }
+{
+    c == 10 || c >= 32 && (c < 127 || c >= 160)
+}
