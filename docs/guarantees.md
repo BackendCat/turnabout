@@ -53,7 +53,7 @@ check actual pictures and playback.
 
 | Promise | Held by | Where |
 |---|---|---|
-| A photo stands upright, for all eight ways to hold a camera | tests against Pillow | `check_files: check_photos` |
+| JPEG uses all eight Exif orientations. PNG is shown as stored. | tests against Pillow | `check_files: check_photos` |
 | The colours of a PNG (grey, palette, 8 or 16 bits) and of a JPEG (grey, YCbCr, or red, green and blue) are right | tests against Pillow | `check_files: check_photos` |
 | A picture keeps its shape, whatever the shape of a cell, if the terminal tells it. From 1.75 to 2.3 times as high as wide it counts as 2 | tests with a photo, a model and a film | `check_files: check_cells` |
 | A model is seen whole, not mirrored and the right way up: y for GLB and OBJ, z for STL, with the places that a GLB gives its parts | tests for a part that is turned or scaled; nothing, tried by hand, for the rest | `check_files: check_models` |

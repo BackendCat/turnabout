@@ -35,7 +35,7 @@ A film can come through standard input, so the keys can't. They are read from th
 | `room` | the remaining budget for a file and its view |
 | `child` | another program with its output in a pipe, through C's `posix_spawnp` |
 | `keys` | the bytes of a terminal as keys, drags and turns of the wheel |
-| `photo` | turns a photo the way the camera was held (Exif) |
+| `photo` | applies Exif orientation to JPEG, leaving PNG as stored |
 | `shell` | a file's name in quotes, for a command to paste |
 | `y4m` | the bytes of a film as frames, and a frame as a picture |
 | `third_party` | the readers, see [its README](../../third_party/README.md) |
