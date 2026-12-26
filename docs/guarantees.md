@@ -26,7 +26,7 @@ check actual pictures and playback.
 
 | Promise | Held by | Where |
 |---|---|---|
-| A damaged file is shown as far as it goes, or refused with one line that names it. It never ends the program by a crash | tests with 2000 damaged PNG, JPEG, GLB, OBJ, STL and film files | `check_files: check_damaged` |
+| A damaged file can show in part. A refusal names it. Neither crashes the viewer. | tests with 2000 damaged PNG, JPEG, GLB, OBJ, STL and film files | `check_files: check_damaged` |
 | Whatever the model, `q`, Escape, Ctrl+C, the signals to end and a closed window end the program within a second. Not with `--print`: see below | tests with a million faces that all fill the window, and with 200,000 long, thin ones in a large window | `check_ends: check_large`, `check_many_lines` |
 | The viewer refuses a file or view when the estimate exceeds 1 GB. Each GLB material is charged for its fitted image before the copies are made. The estimate does not bound total memory use. See below for lines and `ffmpeg`. | Tests with one material and with many sharing one image. Proof that four methods return without panic, that the limit is stored and that a successful `take` fits it on its own. A test checks that the counter starts at zero. No proof of the running total. | `check_files: check_models`, `room` (`new`, `take`, `a_new_room_has_its_whole_limit`) |
 | No other file is read and nothing is fetched, whatever the file names: no materials, images, playlists, parts or numbered images | tests for films; nothing, tried by hand, for models | `check_film: check_other_files` |
@@ -84,7 +84,7 @@ check actual pictures and playback.
 | Keys and signals work before the first picture of a film, while it is stopped, and during a jump | tests | `check_film: check_ends` |
 | A film from a pipe leaves the keys to the terminal, and the settings that ffmpeg changed come back | tests | `check_film: check_launchers` |
 | A window of any size, from 1 x 1 on, does not end the program. One that is too large ends it with a message | tests for small ones; nothing, tried by hand with 0.2.0, for large ones and for changes in a film or in true pixels | `check_ends: check_small_windows` |
-| Without ffmpeg, or with one that fails, the line says so, and has its words | tests | `check_film: check_messages` |
+| Missing ffmpeg gets a suggested command. A failure includes the first recognised error, if any. | tests | `check_film: check_messages` |
 | A refused file does not touch the screen | tests for films | `check_film: check_ends` |
 
 ## What we rely on
