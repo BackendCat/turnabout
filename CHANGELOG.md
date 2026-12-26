@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 - 2026-12-26
+
+A small GLB could exhaust memory when many materials shared an image.
+The viewer now counts the copy for each material before making any of them.
+It refuses models that would exceed its estimated memory budget.
+The error message now identifies the estimate.
+
 ## 0.3.1 - 2026-12-26
 
 The archives now include the donut in the first example.

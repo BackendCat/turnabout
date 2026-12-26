@@ -19,7 +19,7 @@ CLEAR = b"\x1b[?2026h\x1b[0m\x1b[2J"
 END = b"\x1b[0m\x1b[?2026l"
 LEAVE = b"\x1b[?25h\x1b[?1049l"
 FILM = b"YUV4MPEG2 W16 H16 F25:1 C420jpeg\nFRAME\n" + bytes([235]) * 256 + bytes([128]) * 128
-VERSION = b"turnabout 0.3.1"
+VERSION = b"turnabout 0.3.2"
 MARK = b" Unproved means this build lacks Rattle's compiler proof."
 
 

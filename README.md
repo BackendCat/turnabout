@@ -11,7 +11,7 @@ The [Rattle](https://github.com/anthropics/rattle) viewer is built without proof
 
 [Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. [Mac, ARM Linux and older PCs](docs/portable.md) have optional unproved archives. Films also need `ffmpeg`.
 
-Use files you trust. In 0.3.1 a small GLB with many materials sharing one image can use more than 1 GB and exhaust memory.
+Use files you trust. If you use 0.3.1, update before opening GLB files. Even a small model with many materials sharing one image can exhaust memory in that version.
 
 ## Example
 
@@ -28,11 +28,11 @@ Recorded in Konsole.
 
 ## Try it
 
-The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout-0.3.1-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout-0.3.1-linux-x86_64.tar.gz.sha256).
+The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.2/turnabout-0.3.2-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.2/turnabout-0.3.2-linux-x86_64.tar.gz.sha256).
 
 <!-- script -->
 ```sh
-curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.1/turnabout{,.sha256}" &&
+curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.2/turnabout{,.sha256}" &&
   sha256sum -c turnabout.sha256 &&
   chmod +x turnabout &&
   ./turnabout
