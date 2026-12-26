@@ -151,7 +151,7 @@ For films with sound, take [mpv](https://mpv.io). For photos alone, [chafa](http
 
 ## Build it yourself
 
-In a fresh clone on x86-64 Linux with AVX2 and Docker, run
+In a fresh clone on x86-64-v3 Linux and Docker, run
 `./tools/prove.sh` from the top folder. Allow 16 GB of RAM and
 30 GB of free disk. The first run downloads a 2.9 GB unofficial
 [Rattle image](https://github.com/BackendCat/rattle-prebuilt)
