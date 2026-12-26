@@ -8,7 +8,7 @@ trap 'rm -rf "${work:?}"' EXIT
 
 tools/release.sh "$@"
 mv .scratch/release "$work/first"
-(umask 077; tools/release.sh "$@")
+(umask 077; TAR_OPTIONS=--format=posix GZIP=-1 POSIXLY_CORRECT=1 tools/release.sh "$@")
 diff -r "$work/first" .scratch/release
 assets=$PWD/.scratch/release
 (cd "$assets" && sha256sum -c "$name.tar.gz.sha256")

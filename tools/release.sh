@@ -5,6 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 umask 022
+unset TAR_OPTIONS GZIP POSIXLY_CORRECT
 version=$1
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && grep -Fxq "    version = \"$version\"," MODULE.bazel || {
   echo "expected the version in MODULE.bazel" >&2
