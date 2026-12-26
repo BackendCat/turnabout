@@ -124,6 +124,7 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 
 ## Limits
 
+- On one Linux builder, `--print --size 120x40` for a 48 megapixel RGB PNG took 1.03 seconds and 327 MiB.
 - It needs a processor with x86-64-v3: most from Intel since 2013 and AMD since 2015.
 - The Rattle compiler can check proofs. Separate checks prove that `keys`, `photo`, `shell`, `y4m` and four `Room` methods return without panic. [raisedot](https://github.com/BackendCat/raisedot) has proofs for drawing. The viewer as a whole has no proof verdict.
 - GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse numbers, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
