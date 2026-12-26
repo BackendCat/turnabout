@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 - 2026-12-26
+
+An OBJ or ASCII STL file that starts with a UTF-8 byte order mark is shown.
+Before, it was called broken.
+
 ## 0.3.2 - 2026-12-26
 
 A small GLB could exhaust memory when many materials shared an image.

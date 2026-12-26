@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 program = Path(sys.argv[1]).resolve()
 samples = Path(__file__).resolve().parents[1] / "samples"
@@ -24,6 +25,16 @@ for args, data in [([], b""), ([samples / "lake.png"], b""), ([samples / "lake.j
     assert plain.endswith(b"\n") and plain.strip()
     assert all(b == 10 or 32 <= b <= 126 for b in plain)
     assert plain == run("--as", "ascii", "--plain", *args, data=data)
+# The byte order mark of some Windows editors changes nothing.
+triangle = {"obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+            "stl": b"solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n"}
+with tempfile.TemporaryDirectory() as folder:
+    for end, text in triangle.items():
+        model = Path(folder, "model." + end)
+        model.write_bytes(text)
+        shown = run("--plain", model)
+        model.write_bytes(b"\xef\xbb\xbf" + text)
+        assert run("--plain", model) == shown, end
 for args in [("--as", "dots", "--plain"), ("--plain", "--as", "pixels")]:
     assert not run(*args, status=1)
-print("built-in, PNG, JPEG, GLB, Y4M and conflicting looks passed")
+print("built-in, PNG, JPEG, GLB, Y4M, marked text models and conflicting looks passed")

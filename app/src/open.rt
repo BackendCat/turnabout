@@ -21,6 +21,9 @@ pub enum Opened {
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG: &[u8] = b"\xff\xd8";
 
+/// Some Windows editors put this before the text of a file.
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
 /// What shows through the clear parts of a photo.
 const BEHIND: Rgb = Rgb { red: 24, green: 26, blue: 32 };
 
@@ -59,9 +62,12 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
     }
     read(&mut file, &mut bytes, usize::MAX, room)?;
 
+    let unmarked = bytes.strip_prefix(BOM).unwrap_or(&bytes);
+    // A binary STL file starts with any 80 bytes, and its length says that it is binary.
+    let stl = if unmarked.starts_with(b"solid") { unmarked } else { &bytes };
     let parsed = match extension.as_str() {
-        "obj" => parse_obj(&bytes, room),
-        "stl" => parse_stl(&bytes, room),
+        "obj" => parse_obj(unmarked, room),
+        "stl" => parse_stl(stl, room),
         "glb" => parse_glb(&bytes, room),
         _ => return photo(&bytes, room).map(Opened::Photo),
     };
