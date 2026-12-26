@@ -77,3 +77,10 @@ fn allowed(c: u32) -> bool
 {
     c == 10 || c >= 32 && (c < 127 || c >= 160)
 }
+
+/// The bytes that may be sent to the diagnostic stream.
+pub fn diagnostic(text: &str) -> Option<&[u8]>
+    ensures { (bytes : _) → result ≡ Some bytes → (bytes.now ≡ text.now) × specs.Diagnostic bytes.now }
+{
+    if is_diagnostic(text) { Some(text.as_bytes()) } else { None }
+}

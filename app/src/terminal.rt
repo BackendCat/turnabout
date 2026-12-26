@@ -382,15 +382,13 @@ pub fn complain(message: &str) {
 /// Print complete diagnostic lines. Drop text with controls other than LF. A closed stream is ignored and a stalled terminal is not
 /// waited for.
 pub fn report(text: &str) {
-    if !shell::is_diagnostic(text) {
-        return;
-    }
+    let Some(bytes) = shell::diagnostic(text) else { return };
     if io::stderr().is_terminal() {
         if let Ok(terminal) = opened(b"/proc/self/fd/2\0") {
-            return deliver(terminal, text.as_bytes());
+            return deliver(terminal, bytes);
         }
     }
-    let _ = io::stderr().write_all(text.as_bytes());
+    let _ = io::stderr().write_all(bytes);
 }
 
 fn clear_flags(settings: &mut Settings, at: usize, flags: u32) {

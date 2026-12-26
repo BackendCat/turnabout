@@ -29,6 +29,8 @@ fn others_are_in_quotes() {
 #[test]
 #[partial]
 fn diagnostics_are_checked_after_formatting() {
+    assert!(crate::diagnostic("a\nb") == Some(b"a\nb".as_slice()));
+    assert!(crate::diagnostic("ok\nname\x1b[0m").is_none());
     assert!(crate::is_diagnostic("Москва 湖\nline two\n"));
     assert!(!crate::is_diagnostic("name\x1b[0m"));
     assert!(!crate::is_diagnostic("name\u{9b}0m"));
