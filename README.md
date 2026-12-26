@@ -172,10 +172,10 @@ ln -s /path/to/rattle .cache/upstream     # the checkout, with the folders rattl
 ln -s /path/to/raisedot .cache/raisedot
 bazel test //child:all //keys:all //photo:all //room:all //shell:all //y4m:all
 bazel build //room //app:turnabout
-for check in redraw files ends film; do python3 tools/check_$check.py bazel-bin/app/turnabout; done
+(for check in redraw files ends film; do python3 tools/check_$check.py bazel-bin/app/turnabout || exit 1; done)
 ```
 
-Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and builds it with your `gcc` and `make`. The checks need Python with [Pillow](https://pypi.org/project/pillow/), `ffmpeg` and `tmux`.
+Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and builds it with your `gcc` and `make`. The checks need Python with [Pillow](https://pypi.org/project/pillow/), `ffmpeg` and `tmux`. For the film check, `ffmpeg -h full` must list `-fps_mode`.
 
 [The architecture page](docs/architecture/overview.md) shows the parts and what each is for.
 
