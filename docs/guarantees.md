@@ -13,7 +13,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 | Compressed bytes to pixels | Tested. Trust the decoders, ffmpeg, and the application that supplies their buffers. |
 | Film bytes to planes | Proved in `y4m`. `Frames::take` preserves the input bound and fills exactly one frame on completion. Other calls leave the last frame intact. `picture` writes only within the output dimensions. `Planes::of` clips slices to the bytes present. Half sizes round up on each axis. |
 | Camera orientation to pixels | Proved in `photo`. `Turn::applied` gets the output dimensions and both ends of each pixel copy in bounds, for all 16-bit sizes. Allocation can still fail. |
-| Names and errors to text | Proved in raisedot for `one_column`. Proved in `shell` that `diagnostic` only returns the input bytes for UTF-8 without C0, DEL or C1 controls except LF. The final check includes the suggested command. |
+| Names and errors to text | Proved in raisedot for `one_column`. Proved in `shell` that `diagnostic` returns exactly the input bytes if and only if the text is UTF-8 without C0, DEL or C1 controls except LF. The final check includes the suggested command. |
 | Text to device | Application calls are outside the proof. Tests exercise names. Trust UTF-8 decoding and the terminal. The renderer sends its own control sequences. |
 
 ## Promises

@@ -1,11 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Diagnostic ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.core.specs.Text.Utf8 use encode, encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsScalar, encode, encode_all
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first
 from Rattle.shell.crate.needs use is_diagnostic-loop-symbol-preserved-goal
-from Rattle.shell.specs use Allowed, Lines
+from Rattle.shell.specs use Allowed, Lines, Diagnostic
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 more : (done : List ℕ) (c : ℕ) →
     encode_all (done ++ [ c ]) ≡ encode_all done ++ encode c
@@ -18,12 +19,24 @@ still : (done : List ℕ) (c : ℕ) → Lines done → Allowed c → Lines (done
 still [] c _ ok = (ok, tt)
 still (x ∷ xs) c clean ok = (clean.0, still xs c clean.1 ok)
 
+scalars : (done : List ℕ) (c : ℕ) → AreScalars done → IsScalar c → AreScalars (done ++ [ c ])
+scalars [] c _ ok = (ok, tt)
+scalars (x ∷ xs) c clean ok = (clean.0, scalars xs c clean.1 ok)
+
+first : (bytes : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst bytes c rest → Diagnostic bytes →
+    Allowed c × Diagnostic rest
+first bytes c rest read (cs, text, valid, lines) =
+    let (later, tail, is, how) = took_first cs c rest valid (read.0, sym text ∙ read.1) in
+    let clean = subst Lines how lines in
+    (clean.0, (later, is, tail, clean.1))
+
 pub is_diagnostic-loop-symbol-preserved {𝓁} : is_diagnostic-loop-symbol-preserved-goal {𝓁}
 is_diagnostic-loop-symbol-preserved k =
     let c = k.in-Some.field-0 in
     let taken = (rw k.in-Some.is at k.next.ensures.value).lower in
-    let (done, text, clean) = rw taken.1 at k.loop-symbol.invariant in
-    (done ++ [ c ],
+    let (done, text, valid, clean) = rw taken.1 at k.loop-symbol.invariant.0 in
+    ((done ++ [ c ],
       text ∙ sym (append_assoc (encode_all done) (encode c) k.borrow-next.new)
         ∙ ap (λ front. front ++ k.borrow-next.new) (sym (more done c)),
-      still done c clean (grind))
+      scalars done c valid taken.0, still done c clean (grind)),
+     λ good. (first _ c _ taken (k.loop-symbol.invariant.1 good)).1)

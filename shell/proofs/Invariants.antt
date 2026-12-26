@@ -1,13 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
 from Rattle.shell.crate.given use is_diagnostic-given
-from Rattle.shell.specs use Lines
+from Rattle.shell.specs use Diagnostic, Lines
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub is_diagnostic {𝓁} : is_diagnostic-given {𝓁, _}
 is_diagnostic = record {
-    loop-symbol = λ now. (done : List ℕ) × (now.args.text.now ≡ encode_all done ++ now.symbol-iterator) × Lines done;
+    loop-symbol = λ now. ((done : List ℕ) × (now.args.text.now ≡ encode_all done ++ now.symbol-iterator) × AreScalars done × Lines done)
+      × (Diagnostic now.args.text.now → Diagnostic now.symbol-iterator);
 }

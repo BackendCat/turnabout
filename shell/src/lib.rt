@@ -61,7 +61,7 @@ fn in_numbers(word: &[u8]) -> String {
 /// breaks, but no other C0, DEL or C1 character. Check Unicode values,
 /// since a continuation byte in a valid name can look like a control.
 pub fn is_diagnostic(text: &str) -> bool
-    ensures { result ≡ true → specs.Diagnostic text.now }
+    ensures { (result ≡ true → specs.Diagnostic text.now) × (specs.Diagnostic text.now → result ≡ true) }
 {
     for symbol in text.chars() {
         if !allowed(symbol as u32) {
@@ -81,6 +81,7 @@ fn allowed(c: u32) -> bool
 /// The bytes that may be sent to the diagnostic stream.
 pub fn diagnostic(text: &str) -> Option<&[u8]>
     ensures { (bytes : _) → result ≡ Some bytes → (bytes.now ≡ text.now) × specs.Diagnostic bytes.now }
+    ensures complete { specs.Diagnostic text.now → (bytes : _) × (result ≡ Some bytes) × (bytes.now ≡ text.now) }
 {
     if is_diagnostic(text) { Some(text.as_bytes()) } else { None }
 }
