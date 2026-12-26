@@ -44,6 +44,7 @@ Options
   --as LOOK              blocks, dots, ascii, lines or pixels; m changes it
   --size 80x24           columns and rows (the whole terminal)
   --print                print once and leave, also without a terminal
+  --plain                print one ASCII frame without colour or escape codes
   --version              print the version
   --licenses             print the notices of the code in this program
 
@@ -57,7 +58,7 @@ Keys
   q, Escape, Ctrl+C      leave
 ";
 
-const VERSION: &str = "turnabout 0.2.2\n";
+const VERSION: &str = "turnabout 0.3.0\n";
 
 const UNKNOWN: &str = "not a picture or model that I know";
 
@@ -66,6 +67,7 @@ struct Request {
     look: Option<Look>,
     size: Option<(u16, u16)>,
     is_printed: bool,
+    plain: bool,
 }
 
 /// The notice of every part that is copied into this program. `tools/licenses.py` writes it.
@@ -103,12 +105,14 @@ fn printed(text: &str) -> Result<ExitCode, String> {
 }
 
 fn request(words: &[OsString]) -> Result<Request, String> {
-    let mut request = Request { path: None, look: None, size: None, is_printed: false };
+    let mut request = Request { path: None, look: None, size: None, is_printed: false, plain: false };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         let word = word.as_bytes();
         if word == b"--print" {
             request.is_printed = true;
+        } else if word == b"--plain" {
+            request.plain = true;
         } else if word == b"--as" {
             let name = words.next().ok_or("--as needs blocks, dots, ascii, lines or pixels")?;
             let name = one_column(&name.to_string_lossy());
@@ -126,6 +130,13 @@ fn request(words: &[OsString]) -> Result<Request, String> {
         } else {
             request.path = Some(OsString::from_vec(word.to_vec()));
         }
+    }
+    if request.plain {
+        if request.look.is_some_and(|look| look != Look::Ascii) {
+            return Err(String::from("--plain only works with --as ascii"));
+        }
+        request.look = Some(Look::Ascii);
+        request.is_printed = true;
     }
     Ok(request)
 }
@@ -196,7 +207,8 @@ fn show(mut scene: impl Scene, is_photo: bool, request: &Request, room: &Room) -
                 }
             }
         }
-        return printed(&scene.print(look, cells).render());
+        let frame = scene.print(look, cells);
+        return if request.plain { printed(&frame.text()) } else { printed(&frame.render()) };
     }
 
     // Pixels cost far more bytes than cells, which a turning model would send thirty times a second.
