@@ -1,0 +1,39 @@
+name: Found or missed something
+description: Tell us what happened and how you checked the result.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public. Do not paste private data.**
+        Use made-up examples. Remove names, addresses, private paths, keys,
+        tokens and passwords from the command and the output.
+  - type: input
+    id: version
+    attributes:
+      label: Which version did you use?
+      description: Give the version number or commit.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: What command did you run?
+      description: For a library, show the call.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did it say or show?
+      description: Include the exit status if you have it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: What was true?
+      description: How did you check? Say if you are unsure.
+    validations:
+      required: true

@@ -1,15 +1,28 @@
 # turnabout
 
-Turn a 3D model, look at a photo or watch a film in your terminal. <br>
-One file of **1.1 MB** for Linux. Only films need something beside it: `ffmpeg`.
+How do you view a 3D model on Linux without a desktop?
+`turnabout` rotates models, shows photos and plays videos without sound in your terminal.
+
+The [Rattle](https://github.com/anthropics/rattle) viewer is built without proofs. [Separate proofs](#limits) cover drawing and show that parts of the viewer return without panic.
 
 [![build](https://github.com/BackendCat/turnabout/actions/workflows/build.yml/badge.svg)](https://github.com/BackendCat/turnabout/actions/workflows/build.yml)
-[![platform: x86-64 Linux](https://img.shields.io/badge/platform-x86--64%20Linux-e9a93c)](#limits)
+[![platform: x86-64-v3 Linux](https://img.shields.io/badge/platform-x86--64--v3%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-![A donut with pink icing and sprinkles turns in a terminal. It is drawn with letters, then with coloured blocks while a drag turns it, then with dots, as an outline, and in true pixels.](docs/donut.gif)
+[Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. Films also need `ffmpeg`.
 
-This is Konsole, filmed as it is.
+## Example
+
+Run `./turnabout` for a knot, or [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into `samples/`.
+Drag to turn it, press `m` to [switch views](#looks) and `q` to quit.
+
+```sh
+./turnabout --as ascii samples/donut.glb
+```
+
+![A pink donut turns in a terminal. A drag turns it in coloured blocks. The views use letters, blocks, dots, outlines and pixels.](docs/donut.gif)
+
+Recorded in Konsole.
 
 ## Try it
 
@@ -112,7 +125,7 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 ## Limits
 
 - It needs a processor with x86-64-v3: most from Intel since 2013 and AMD since 2015.
-- **This program has no proof verdict.** It is written in [Rattle](https://github.com/anthropics/rattle), whose compiler can check proofs, but it is built without them. Only five small crates are proved to return and not to panic, and [raisedot](https://github.com/BackendCat/raisedot), which draws, to put the right frame on the screen.
+- The Rattle compiler can check proofs. Separate checks prove that `keys`, `photo`, `shell`, `y4m` and four `Room` methods return without panic. [raisedot](https://github.com/BackendCat/raisedot) has proofs for drawing. The viewer as a whole has no proof verdict.
 - GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse numbers, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
 - PNG: not interlaced, and check sums are not looked at. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
 - Films: no sound and no subtitles. By name, a film is scaled down to 800 pixels on its longer side, and one in HD that does not say which colours it has may be a shade off. A name that ends with `.obj`, `.stl` or `.glb` is always a model. From a pipe, it has to be 4:2:0 or 4:4:4 in 8 bits, which `-pix_fmt yuv420p` makes of any other. A frame that comes late is dropped. 1920 by 1080 keeps its 25 frames a second in 120 by 40 cells. Pixels that are not square are shown as squares.
@@ -123,6 +136,8 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 - Every way out gives a working terminal back and ends `ffmpeg`: the keys, an error, a closed window, and the signals to end. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
 
 **[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
+
+## Compared to
 
 For films with sound, take [mpv](https://mpv.io). For photos alone, [chafa](https://github.com/hpjansson/chafa) knows many more formats and terminals. For models in more formats, and still images of high quality, take [ratshade](https://github.com/ay27/ratshade).
 
@@ -148,6 +163,8 @@ Bazel fetches the source of [musl](https://musl.libc.org), a library for C, and 
 - [ratshade](https://github.com/ay27/ratshade) by ay27 (MIT): the readers of PNG, JPEG, GLB, OBJ and STL are copied from it. [`third_party`](third_party/README.md) lists the files and the changes.
 - [musl](https://musl.libc.org) (MIT) is linked into the program.
 - [ratterm](https://github.com/KakiGit/ratterm) by KakiGit (MIT): how to turn off a terminal's line editing from Rattle.
+
+Did it find something, or miss something? [Tell us](https://github.com/BackendCat/turnabout/issues)
 
 ## License
 
