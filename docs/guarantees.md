@@ -97,4 +97,4 @@ A program that refuses every file would keep most rows. So: the files in `sample
 
 ## Rebuilding a release
 
-In a source checkout on Linux x86-64 with Bazelisk as bazel, Git, curl, zstd, GNU tar, gzip and a C toolchain, `tools/rebuild.sh vX.Y.Z` fetches the tag, checks the pinned Rattle compiler package, builds the program and compares the whole archive byte for byte with the download.
+In a source checkout on Ubuntu 24.04 x86-64 with Bazelisk as bazel, Git, curl, zstd, GNU tar, gzip, make and the same GCC and linker as the release, `tools/rebuild.sh vX.Y.Z` fetches the tag, checks the pinned Rattle compiler package, builds the program and compares the whole archive byte for byte with the download.

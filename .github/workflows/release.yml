@@ -17,7 +17,8 @@ jobs:
 
   compare:
     needs: build
-    runs-on: ubuntu-22.04
+    # Both runners compile musl with the system GCC.
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
       contents: read
@@ -31,7 +32,7 @@ jobs:
           path: ${{ runner.temp }}/release
       - name: Free disk for the second build
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
-      - name: Rebuild and compare with the archive from ubuntu-latest
+      - name: Rebuild and compare with the archive from the first runner
         run: tools/compare-release.sh "$RUNNER_TEMP"/release/*.tar.gz
 
   # Jobs of their own, so that no code of the build or of its tests runs where these rights are.
