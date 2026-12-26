@@ -33,6 +33,9 @@ def frames(program, record):
     assert run("--version") == VERSION + (b"" if record else MARK) + b"\n"
     assert run("--licenses") == (program.parent / "LICENSES-OF-OTHERS.txt").read_bytes()
     assert not run("--plain", "--as", "dots", status=1)
+    closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" --plain >&-', program],
+                            capture_output=True, timeout=10)
+    assert closed.returncode == 1 and b"standard output is closed" in closed.stderr
     for name in ("knot", DONUT, "samples/rocket.glb", "gear.stl", "vase.obj", "lake.png", "lake.jpg", "-"):
         args = [] if name == "knot" else [name if "/" in name or name == "-" else SAMPLES / name]
         for look in ("plain", "ascii", "blocks", "dots", "lines"):
@@ -69,12 +72,14 @@ def resize(slave, width, height):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", height, width, 0, 0))
 
 
-def session(program, end, model=True, fps=False):
+def session(program, end, model=True, fps=None):
     master, slave = os.openpty()
     resize(slave, 110, 34)
     before = termios.tcgetattr(slave)
     flags = fcntl.fcntl(slave, fcntl.F_GETFL)
     args = [program, DONUT] if model else [program]
+    if fps:
+        args[1:1] = ["--as", fps]
     p = subprocess.Popen(args, cwd=program.parent, stdin=slave, stdout=slave, stderr=slave,
                          env={"TERM": "xterm-256color", "HOME": str(program.parent), "PATH": "/usr/bin:/bin"},
                          start_new_session=True)
@@ -117,7 +122,7 @@ def session(program, end, model=True, fps=False):
             while monotonic() - start < 4:
                 count += receive(END).count(END)
             rate = count / (monotonic() - start)
-            print(f"{args[-1].name if not model else 'donut'} 110x34 blocks {rate:.2f} frames/s", flush=True)
+            print(f"{args[-1].name if not model else 'donut'} 110x34 {fps} {rate:.2f} frames/s", flush=True)
         elif end == b"q":
             result["stopped"] = draw(b" r")
             resize(slave, 83, 27)
@@ -167,7 +172,8 @@ def compare(program, answers, record, measure=True):
     print(len(images), "exact frames", "recorded" if record else "matched", flush=True)
     if measure:
         for model in (False, True):
-            session(program, b"q", model, True)
+            session(program, b"q", model, "blocks")
+        session(program, b"q", True, "ascii")
 
 
 if __name__ == "__main__":

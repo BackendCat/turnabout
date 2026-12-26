@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 spec = importlib.util.spec_from_file_location("erase", Path(__file__).with_name("erase.py"))
 tool = importlib.util.module_from_spec(spec)
@@ -8,6 +11,14 @@ spec.loader.exec_module(tool)
 
 
 class Conversion(unittest.TestCase):
+    def test_viewer(self):
+        source = "struct Model { id: u32 }"
+        name = "app/src/turntable.rt"
+        for extra in ("unsafe fn f() {}", "impl Model for X {}", "struct SceneMesh {}"):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                tool.erase(source + extra, name, "turnabout")
+        self.assertIn("struct SceneMesh", tool.erase(source, name, "turnabout"))
+
     def test_checker_switch(self):
         raw = 'fn main() { println!("git-verify-range {}", VERSION); }'
         def generate(code):

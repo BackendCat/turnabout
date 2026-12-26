@@ -124,9 +124,24 @@ pub fn flush(fd: u32, queue: i32) -> i32 {
     unsafe { c::tcflush(fd as _, queue) }
 }
 
+// Rust opens /dev/null for missing standard streams before main. Remember
+// a missing stdout first so a lost frame cannot be reported as success.
+static OUTPUT: AtomicI32 = AtomicI32::new(-1);
+#[used]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+static BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn observe() {
+        OUTPUT.store(unsafe { c::fcntl(1, c::F_GETFD) }, SeqCst);
+    }
+    observe
+};
+
 pub fn fill_streams() -> io::Result<()> {
-    // Rust fills closed standard descriptors on entry.
-    check(unsafe { c::fcntl(1, c::F_GETFD) })
+    if OUTPUT.load(SeqCst) < 0 {
+        return Err(io::Error::other("standard output is closed"));
+    }
+    Ok(())
 }
 
 pub fn pipe() -> io::Result<(File, File)> {
@@ -273,7 +288,9 @@ impl Drop for Rescue {
     fn drop(&mut self) {
         write(self.done.as_raw_fd() as u32, b"q");
         unsafe {
-            c::waitpid(self.id, std::ptr::null_mut(), 0);
+            while c::waitpid(self.id, std::ptr::null_mut(), 0) < 0
+                && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+            {}
         }
     }
 }

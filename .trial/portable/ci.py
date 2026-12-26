@@ -63,6 +63,10 @@ def build(app, work, target):
     cpu = ("arm64" if system == "Darwin" else "aarch64") if target.startswith("aarch64") else "x86_64"
     if (platform.system(), platform.machine()) != (system, cpu):
         raise ValueError("wrong host for this target")
+    if app == "turnabout" and system == "Darwin":
+        # libc lacks this flag. Check the decoder binding against the runner SDK.
+        subprocess.run(["cc", "-x", "c", "-fsyntax-only", "-"], check=True,
+                       input=b'#include <spawn.h>\n_Static_assert(POSIX_SPAWN_SETSID == 0x0400, "setsid");\n')
     dependencies()
     script("test_erase.py")
     script("test_package.py")
