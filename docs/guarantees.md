@@ -67,7 +67,7 @@ check actual pictures and playback.
 | A jump shows its target frame. If it stalls, press an arrow again after a second. | tests | `check_film: check_jumps`, `check_bad_jumps` |
 | The title tells the end of a film from a break | tests | `check_film: check_breaks` |
 | After a change of size, the picture is the one of the new size without remains | tests with a model | `check_redraw: check` |
-| While nothing moves, it takes no processor time and sends nothing | tests with a photo and a stopped model | `check_ends: check_quiet` |
+| When idle, the viewer wakes about once a second without sending a frame. | tests with a photo and a stopped model | `check_ends: check_quiet` |
 
 **In a script**
 

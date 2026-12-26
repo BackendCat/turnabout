@@ -4,17 +4,17 @@ The viewer has the files, the keys, the mouse, the time, the loop, and the way b
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/img/dark/way.svg">
-  <img src="diagrams/img/light/way.svg" alt="The way from a file to the terminal. open reads the file and gives a photo to Lightbox, which moves over it, or a model to Turntable, which turns it. ffmpeg gives frames to Film, which shows the one that is due. Stage asks one of the three for what it shows, 30 times a second. It goes to the terminal through raisedot, which makes cells and sends only the changed ones, or through pixels, which makes images. What the terminal sends back goes through keys to Stage.">
+  <img src="diagrams/img/light/way.svg" alt="The way from a file to the terminal. open reads the file and gives a photo to Lightbox, which moves over it, or a model to Turntable, which turns it. ffmpeg gives frames to Film, which shows the one that is due. Stage redraws changes up to about 30 times a second. It goes to the terminal through raisedot, which makes cells and sends only the changed ones, or through pixels, which makes images. What the terminal sends back goes through keys to Stage.">
 </picture>
 
-A file becomes a photo or a model once, at the start. After that a loop runs: wait for a key or the next thirtieth of a second, take what came, and show the scene again if something changed. A film is the exception: it goes on reading while it runs, from a pipe that `ffmpeg` fills. If the film was named, `Film` has started that `ffmpeg` itself.
+A model or photo loads once. The loop checks for changes on input or when a timer expires. Films keep reading from a pipe. For a film opened by name, `Film` starts `ffmpeg` to fill it.
 
 ## How input is handled
 
 1. **Bytes.** `terminal.rt` turns off line editing, so that a key arrives when it is pressed. It asks for the mouse as text, too. One `poll` waits for the terminal and for signals, and it ends early for a new frame that is due.
 2. **Events.** `keys` reads one event at a time, such as a key, an arrow, a press, a drag or a turn of the wheel. `Unread` drops an incomplete sequence after a second. A lone Escape counts as a key after 100 ms.
 3. **Who takes it.** `stage.rt` keeps what is the same everywhere: leave, the next look, draw again. All else goes to the scene, by `Scene::take`. A scene changes its own state, such as the angle of a model or the middle of a photo, and says whether that changes what is seen.
-4. **Drawing.** Only then is there a new frame, and at most one in a thirtieth of a second. Ten drags in that time make one frame. If nobody touches a photo, nothing is computed and nothing is sent.
+4. **Drawing.** A changed view gets a new frame at most once per 33 ms. Several drags can share one frame. When idle, the loop wakes about once a second and sends no new frame.
 5. **Listening meanwhile.** While drawing a model, `Watch` checks the clock every 64 calls and polls for keys and signals about every 50 ms. A request to leave interrupts drawing. Other keys wait. After about a second, surfaces may appear unfinished and outlines may take another second.
 
 Time comes in the same way: `Scene::advance` says whether it changed anything, and `Scene::next_change` when it will.
