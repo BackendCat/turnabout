@@ -237,6 +237,19 @@ pub struct Rescue {
     id: i32,
     done: File,
 }
+// The shell may already have resumed line editing. Leave its input and
+// settings alone unless the tty still has this viewer's raw mode.
+fn viewer_mode(fd: c_int) -> bool {
+    unsafe {
+        let mut current: Settings = std::mem::zeroed();
+        c::tcgetattr(fd, &mut current) == 0
+            && current.c_lflag & (c::ECHO | c::ICANON | c::ISIG) == 0
+            && current.c_iflag & (c::ICRNL | c::IXON) == 0
+            && current.c_cc[c::VMIN] == 0
+            && current.c_cc[c::VTIME] == 0
+    }
+}
+
 impl Rescue {
     pub fn start(tty: u32, before: Settings) -> io::Result<Self> {
         let (r, done) = pipe()?;
@@ -273,9 +286,13 @@ impl Rescue {
                 if c::read(0, (&mut byte as *mut u8).cast(), 1) == 0 {
                     let reset =
                         b"\x1b\\\x1b[?1006l\x1b[?1002l\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1049l";
-                    c::tcflush(1, c::TCIOFLUSH);
+                    if viewer_mode(1) {
+                        c::tcflush(1, c::TCIOFLUSH);
+                        if viewer_mode(1) {
+                            c::tcsetattr(1, c::TCSANOW, &before);
+                        }
+                    }
                     c::write(1, reset.as_ptr().cast(), reset.len());
-                    c::tcsetattr(1, c::TCSANOW, &before);
                 }
                 c::_exit(0);
             }
