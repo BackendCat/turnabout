@@ -122,7 +122,7 @@ The existing `--print --as ascii` still includes colour codes.
 
 That is the knot again, in colour on your screen. Name a file at the end to print that instead, such as [the rocket](samples/rocket.glb) of this repository.
 
-The status is 0 if there was something to show, 1 if not, and 128 plus the signal number after a signal. A damaged file may still show, and of a film only the first picture is tried. For names starting with a dash, including `-h` and `-`, put `./` first. Otherwise you may get help or read from a pipe.
+Status is 0 on success, 1 on error and 128 plus the signal number after a signal. Quitting before the first picture also gives 0. Use `--print` to test one frame. Even damaged files may show. Prefix names starting with a dash, including `-h` and `-`, with `./` to avoid help or pipe input.
 
 The program opens the file that you name and the terminal, and nothing else: no network, no settings, no cache. The `ffmpeg` that it starts gets this one file and no terminal. Playlists, lists of parts and SVG are refused, since they could show you other files. This does not isolate `ffmpeg`. It runs with your permissions. Your own settings for `ffmpeg`, such as `FFREPORT`, still count.
 

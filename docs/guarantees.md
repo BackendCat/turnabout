@@ -74,7 +74,7 @@ check actual pictures and playback.
 | Promise | Held by | Where |
 |---|---|---|
 | Without a terminal it prints once, and ends. A film is printed by its first picture | tests | `check_film: check_names` |
-| The status is 0 if the file was shown, 1 if not or if the output failed (full disk, closed), and 128 and its number after a signal | tests for all but a closed output | `check_film: check_messages`, `check_ends`; `check_files: check_output` |
+| Status is 0 even on quitting before the first frame, 1 on error (including output), 128 plus the signal number on a signal | tests for all but a closed output | `check_film: check_messages`, `check_ends`; `check_files: check_output` |
 | Errors go to the standard error, after the screen is back. Those about a file name it | tests | `check_film: check_messages` |
 
 ## Together
