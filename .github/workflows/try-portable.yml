@@ -6,5 +6,78 @@ permissions:
   actions: read
   contents: read
 jobs:
-  reference:
-    uses: ./.github/workflows/build.yml
+  answers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      answers: ${{ steps.record.outputs.answers }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51951516986
+          name: release
+          path: source
+          digest-mismatch: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: source/
+          overwrite: true
+          if-no-files-found: error
+      - id: record
+        uses: ./.trial/portable
+        with:
+          app: turnabout
+  native:
+    needs: answers
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        run: cc -dM -E -include spawn.h - </dev/null | grep POSIX_SPAWN_SETSID
+      - uses: ./.trial/portable
+        with:
+          app: turnabout
+          answers: ${{ needs.answers.outputs.answers }}
+          target: ${{ matrix.target }}
+      - name: Deliberate failure after upload to test a partial rerun
+        if: github.run_attempt == 1 && matrix.os == 'ubuntu-24.04'
+        run: exit 1
+  collect:
+    needs: [answers, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: extra-${{ needs.answers.outputs.answers }}-*
+          path: candidates
+          digest-mismatch: error
+      - env:
+          ANSWERS: ${{ needs.answers.outputs.answers }}
+        run: |
+          set -eu
+          cd candidates
+          test "$ANSWERS" = answers-1
+          set -- extra-"$ANSWERS"-*
+          test "$#" = 4
+          for dir; do (cd "$dir" && sha256sum -c *.sha256); done
