@@ -146,13 +146,18 @@ impl Scene for Turntable {
         }
 
         let mut canvas = Canvas::new(cells.columns, cells.rows);
-        let lines = view.lines_while(&self.model, self.camera, goes_on);
+        let lines = view.lines_while(&self.model, self.camera, &mut *goes_on);
         self.is_partial = self.is_partial || lines.is_err();
         let (Ok(lines) | Err(lines)) = lines;
         let place = |(x, y): (i32, i32)| {
             ((x as f32 * cells.stretch.min(1.0)) as i32, (y as f32 / cells.stretch.max(1.0)) as i32)
         };
+        // In a large window there can be tens of millions.
         for (start, end) in lines {
+            if !goes_on() {
+                self.is_partial = true;
+                break;
+            }
             canvas.line(place(start), place(end));
         }
         let mut frame = Frame::new(cells.columns, cells.rows);
