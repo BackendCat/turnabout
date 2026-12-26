@@ -52,11 +52,11 @@ Recorded in Konsole.
 | Do | To |
 |---|---|
 | drag, arrows | turn a model, move a photo |
-| arrows | jump in a film: 10 seconds to the side, a minute up and down |
-| wheel, `+` and `-` | come closer and go farther |
+| arrows | jump in a named film by 10 seconds sideways or a minute vertically |
+| wheel, `+` and `-` | zoom a model or photo |
 | space | stop a model or a film, and let it go |
 | `m` | draw it another way |
-| `r` | start again |
+| `r` | reset a model or photo, restart a named film |
 | `q`, Escape, Ctrl+C | leave |
 
 ## Looks
