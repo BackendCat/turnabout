@@ -292,7 +292,26 @@ impl Rescue {
                             c::tcsetattr(1, c::TCSANOW, &before);
                         }
                     }
-                    c::write(1, reset.as_ptr().cast(), reset.len());
+                    // A simultaneous shell prompt can briefly hold the
+                    // nonblocking tty. Bound the wait even if nobody reads.
+                    let pause = c::timespec {
+                        tv_sec: 0,
+                        tv_nsec: 1_000_000,
+                    };
+                    let mut offset = 0;
+                    for _ in 0..32 {
+                        let n = write(1, &reset[offset..]);
+                        if n > 0 {
+                            offset += n as usize;
+                            if offset == reset.len() {
+                                break;
+                            }
+                        } else if n == EAGAIN || n == EINTR {
+                            c::nanosleep(&pause, std::ptr::null_mut());
+                        } else {
+                            break;
+                        }
+                    }
                 }
                 c::_exit(0);
             }
