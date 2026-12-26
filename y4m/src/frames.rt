@@ -23,13 +23,21 @@ impl Frames {
         Frames { format, line: Some(Vec::new()), coming: Vec::new(), whole: Vec::new() }
     }
 
-    pub fn format(&self) -> Format {
+    pub fn format(&self) -> Format
+        ensures { result ≡ self.now.format }
+    {
         self.format
     }
 
     /// Takes some of the bytes, at least one if there is one, and never more than up to the end of a frame. Says how many, and
     /// whether that made a frame whole.
     pub fn take(&mut self, bytes: &[u8]) -> Result<(usize, bool), Broken>
+        ensures previous {
+            elim result [
+                | Ok pair ↦ pair.1 ≡ false → self.new.whole ≡ self.old.whole
+                | Err _ ↦ self.new.whole ≡ self.old.whole
+            ]
+        }
         ensures room {
             let f = self.old.format in
             let n = specs.size f.is_halved f.width f.height in
@@ -78,7 +86,9 @@ impl Frames {
     }
 
     /// The bytes of the last whole frame. None before the first.
-    pub(crate) fn whole(&self) -> &[u8] {
+    pub(crate) fn whole(&self) -> &[u8]
+        ensures { result.now ≡ self.now.whole }
+    {
         &self.whole
     }
 }

@@ -30,7 +30,9 @@ impl Weights {
 impl Frames {
     /// The last whole frame, made smaller by a whole number: each pixel is the mean of a square with this side. Before the
     /// first frame its colour means nothing.
-    pub fn picture(&self, side: u16) -> Picture {
+    pub fn picture(&self, side: u16) -> Picture
+        ensures { (0 < result.width) × (0 < result.height) }
+    {
         let format = self.format();
         let side = side.max(1);
         let (width, height) = ((format.width / side).max(1), (format.height / side).max(1));
@@ -45,7 +47,7 @@ impl Frames {
                 let light = brightness.wrapping_sub(black).wrapping_mul(weights.brightness);
                 let (blue, red) = (blue.wrapping_sub(128), red.wrapping_sub(128));
                 let green = red.wrapping_mul(weights.green_red).wrapping_add(blue.wrapping_mul(weights.green_blue));
-                picture.put(x as i32, y as i32, Rgb::new(
+                paint(&mut picture, x, y, Rgb::new(
                     stored(light.wrapping_add(red.wrapping_mul(weights.red))),
                     stored(light.wrapping_sub(green)),
                     stored(light.wrapping_add(blue.wrapping_mul(weights.blue))),
@@ -54,6 +56,15 @@ impl Frames {
         }
         picture
     }
+}
+
+// The display library clips. Here every write must actually fit.
+#[inline(always)]
+fn paint(picture: &mut Picture, x: u16, y: u16, rgb: Rgb)
+    requires { (x < picture.old.width) × (y < picture.old.height) }
+    ensures { (picture.new.width ≡ picture.old.width) × (picture.new.height ≡ picture.old.height) }
+{
+    picture.put(x as i32, y as i32, rgb);
 }
 
 fn stored(in_256ths: i32) -> u8 {
