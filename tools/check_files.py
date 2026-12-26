@@ -207,6 +207,25 @@ def check_models():
     image = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
     write_glb("places.glb", square, [0, 1, 2], primitive={"material": 0}, attributes={"TEXCOORD_0": 2},
               more={"accessors": [{**unused, "type": "VEC2"}], "materials": [image]})
+    # One embedded image can have many separate copies in the model.
+    png = io.BytesIO()
+    Image.new("RGB", (512, 512), "white").save(png, format="PNG")
+    places = struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1)
+    # Four vertices and six u16 indices precede the texture coordinates.
+    for count in (1, 1350):
+        write_glb("shared.glb", square, [0, 1, 2, 0, 2, 3], kind="H", primitive={"material": 0},
+                  attributes={"TEXCOORD_0": 2}, extra=places + png.getvalue(),
+                  more={"materials": [image] * count, "textures": [{"source": 0}],
+                        "images": [{"bufferView": 3, "mimeType": "image/png"}],
+                        "accessors": [{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"}],
+                        "bufferViews": [{"buffer": 0, "byteOffset": 60, "byteLength": len(places)},
+                                        {"buffer": 0, "byteOffset": 92, "byteLength": len(png.getvalue())}]})
+        answer = printed("shared.glb")
+        if count == 1:
+            check(answer.returncode == 0 and answer.stdout, "one texture was refused")
+        else:
+            check(answer.returncode == 1 and b"too large" in answer.stderr and not answer.stdout,
+                  "the model exceeded the memory budget with copies of one texture")
     write_glb("points.glb", square, [0, 1, 2, 3], mode=0)
     write_glb("odd.glb", square, [0, 1, 2], mode=7)
     for name, words in [("sparse.glb", b"uses a part of GLB that I cannot read"),

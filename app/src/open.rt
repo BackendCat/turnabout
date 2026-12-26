@@ -70,6 +70,16 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
         Ok(mesh) if mesh.triangles.is_empty() => Err(String::from("no faces in it")),
         Ok(mesh) => {
             room.take_all(mesh.triangles.len(), FACE_BYTES).map_err(|error| error.to_string())?;
+            // Each paint keeps a fitted RGB copy, even when materials share a texture.
+            // Count the bounding rectangles before making any of the copies.
+            for material in &mesh.materials {
+                if let Some(texture) = material.base_color_tex.and_then(|i| mesh.textures.get(i))
+                    && let Some((width, height)) = sides(texture.width, texture.height)
+                {
+                    let pixels = width.min(FINEST) as usize * height.min(FINEST) as usize;
+                    room.take_all(pixels, PICTURE_BYTES).map_err(|error| error.to_string())?;
+                }
+            }
             // Tools that write STL mostly take z for up.
             Ok(Opened::Model(model(&mesh, extension == "stl")))
         }
