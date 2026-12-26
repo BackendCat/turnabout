@@ -98,7 +98,7 @@ For a file preview or a log, `./turnabout --plain --size 36x12` writes one ASCII
 It keeps trailing spaces and ends each row with LF. It works with `--as ascii` and refuses other looks.
 The existing `--print --as ascii` still includes colour codes.
 
-`--print` prints once and leaves, and so does a run without a terminal, as in a pipe. `--size` gives the columns and rows:
+`--print` or redirected output gives one frame. `--size` sets the model grid. Photos and films fit inside and can use fewer rows or columns.
 
 <!-- script -->
 ```sh
