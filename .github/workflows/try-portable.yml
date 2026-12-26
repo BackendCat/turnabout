@@ -1,0 +1,10 @@
+name: Portable checks
+on:
+  push:
+    branches: [turnabout-mac]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reference:
+    uses: ./.github/workflows/build.yml
