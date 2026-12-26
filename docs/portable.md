@@ -3,7 +3,7 @@
 These optional downloads are built with rustc. Nothing in them is proved.
 The release compares frames with the x86-64-v3 Linux program. That viewer
 also runs without proofs. Its Rattle build checks proofs of some parts
-separately. See [what is checked](guarantees.md).
+separately. See `docs/guarantees.md` in the archive.
 
 | System | Archive for 0.3.1 |
 | --- | --- |

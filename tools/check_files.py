@@ -314,7 +314,8 @@ def check_damaged():
             return f"file {number}, {kind}: status {answer.returncode}, {answer.stderr[:200]}"
         return answer.returncode
 
-    with ThreadPoolExecutor(os.cpu_count()) as pool:
+    # Each worker opens pipes for a child. The host CPU count can exceed the fd budget.
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         outcomes = list(pool.map(outcome, range(DAMAGED)))
     bad = [it for it in outcomes if isinstance(it, str)]
     check(not bad, "; ".join(bad[:5]))
