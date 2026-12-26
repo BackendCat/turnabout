@@ -75,7 +75,7 @@ A photo has no outline, so `lines` shows it as dots. With `--print`, `pixels` al
 
 ## Films
 
-For other files, the program starts `ffmpeg` from your `PATH` and stops it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If the jump fails, playback continues from the previous position.
+The viewer reads GLB, OBJ, STL, PNG and JPEG directly. It cannot show text glTF or PLY as models. For other files, including `.gltf` and `.ply`, it starts `ffmpeg` from your `PATH` and stops it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If the jump fails, playback continues from the previous position.
 
 If there is no `ffmpeg`, you get a line for your file that shows it through a pipe, to paste into a shell such as Bash. A pipe also helps when the film is on another machine, or needs other options:
 
@@ -137,7 +137,7 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 - PNG: not interlaced, and checksums are ignored. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
 - Films: no sound and no subtitles. By name, a film is scaled down to 800 pixels on its longer side, and one in HD that does not say which colours it has may be a shade off. A name that ends with `.obj`, `.stl` or `.glb` is always a model. From a pipe, it has to be 4:2:0 or 4:4:4 in 8 bits, which `-pix_fmt yuv420p` makes of any other. A frame that comes late is dropped. 1920 by 1080 keeps its 25 frames a second in 120 by 40 cells. Pixels that are not square are shown as squares.
 - A house of 27,000 faces with images is drawn 29 times a second in 110 by 34 cells (Core Ultra 9 285H). That sends 0.5 MB a second, too much for a slow SSH connection.
-- The program budgets **1 GB of memory** for a file and its view together, about a 75 megapixel photo. This is not a hard limit. In a large window, `lines` can use another 1 GB. What `ffmpeg` takes is not counted: 180 MB for 1080p, 520 MB for 4K.
+- The viewer refuses a file or window when its memory estimate exceeds **1 GB** (1,000 MB). It counts a separate copy of a GLB image for each material that uses it. A wide or tall image can cost less than the estimate. Actual memory use can also exceed 1 GB. In a large window, `lines` alone can add about 1 GB. Allow extra memory for `ffmpeg` (about 180 MB for 1080p or 520 MB for 4K).
 - A model that takes over a second to draw is shown as far as it got, and the title says so. With `--print` it is drawn whole, however long that takes: `timeout` helps.
 - In names, characters that are not one column wide are spelled by their numbers, such as `\u{6e56}`.
 - Quitting with the keys, an error, a closed window, SIGINT or SIGTERM restores the terminal and stops `ffmpeg`. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
@@ -170,7 +170,7 @@ Get Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, already built f
 mkdir -p .cache
 ln -s /path/to/rattle .cache/upstream     # the checkout, with the folders rattle and antt in it
 ln -s /path/to/raisedot .cache/raisedot
-bazel test //child:all //keys:all //photo:all //shell:all //y4m:all
+bazel test //child:all //keys:all //photo:all //room:all //shell:all //y4m:all
 bazel build //room //app:turnabout
 for check in redraw files ends film; do python3 tools/check_$check.py bazel-bin/app/turnabout; done
 ```

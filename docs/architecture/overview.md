@@ -57,7 +57,7 @@ From outside come [raisedot](https://github.com/BackendCat/raisedot), which draw
 - **Images replace each other.** A new image is sent under another number, and the old one is taken away only then. So nothing flickers.
 - **One way back.** Raw mode, the mouse and the second screen belong to one value, `Session`. Its end undoes all three, whether the loop ends by a key, an error or a signal; a panic, which skips such ends, calls the same function.
 - **Nothing waits for the terminal.** It may stop reading at any time. So the program opens it once more for itself, sends only what is taken at once, and draws the next frame only when the last one is gone. The way back throws away what was not read.
-- **Memory is counted before it is taken.** A few bytes can ask for gigabytes, and an allocation that fails ends the program on the spot, with the terminal as it is then. So the readers and the view ask `room` first, and a file or a window that is too large is an error like any other.
+- **Memory estimates.** The readers and the view share a budget in `room`. For example, before copying any GLB textures, the viewer counts the rectangle that each material's image must fit into. The budget covers estimates for large buffers. It does not track every allocation or include the lines of a model or `ffmpeg`.
 - **Few proofs here.** The standard library's contract refuses the call that turns off line editing, so the program is built without proofs. The copied readers came without theirs, and no proof reaches the C library that `child` calls. `keys`, `photo`, `room`, `shell` and `y4m` build with proofs: they return and do not panic. What a terminal shows after an update is proved in raisedot.
 
 ## Checks
