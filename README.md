@@ -9,7 +9,7 @@ The [Rattle](https://github.com/anthropics/rattle) viewer is built without proof
 [![platform: x86-64-v3 Linux](https://img.shields.io/badge/platform-x86--64--v3%20Linux-e9a93c)](#limits)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. [Mac, ARM Linux and older PCs](docs/portable.md) have optional unproved archives. Films also need `ffmpeg`.
+[Try it](#try-it) with one 1.1 MiB file for x86-64-v3 Linux. [Mac, ARM Linux and older PCs](docs/portable.md) have optional unproved archives. Films also need `ffmpeg`.
 
 Use files you trust. If you use 0.3.1, update before opening GLB files. Even a small model with many materials sharing one image can exhaust memory in that version.
 
