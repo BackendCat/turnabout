@@ -1,0 +1,13 @@
+{
+  "raisedot": ["_deps/raisedot", ""],
+  "solid": ["_deps/raisedot/solid", "raisedot"],
+  "pixels": ["_deps/raisedot/pixels", "raisedot"],
+  "img_dec": ["third_party/ratshade/img_dec", "room"],
+  "mesh_io": ["third_party/ratshade/mesh_io", "room img_dec"],
+  "keys": ["keys", ""],
+  "photo": ["photo", "raisedot"],
+  "room": ["room", ""],
+  "shell": ["shell", ""],
+  "y4m": ["y4m", "raisedot"],
+  "turnabout": ["app", "keys photo room shell y4m img_dec mesh_io raisedot pixels solid"]
+}
