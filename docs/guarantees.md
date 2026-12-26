@@ -35,7 +35,7 @@ check actual pictures and playback.
 | Every name works: with spaces, quotes, `$`, `:`, `%d`, a leading `-`, line ends, or bytes that are no text. Prefix names starting with a dash, including `-h` and `-`, with `./` | tests | `check_film: check_names` |
 | Neither a name nor a film's title nor a message of ffmpeg sends commands to the terminal | tests for names in the picture; proof for the conversion in raisedot's `one_column`, tests for its use | `check_film: check_names` |
 | The line to paste, if ffmpeg is missing, shows this file and nothing else, whatever its name | tests with bash | `check_film: check_names`, `check_other_files` |
-| Your file is not changed, and nothing is written elsewhere | nothing, by reading: no file is opened to write but the terminal and `/dev/null` | |
+| The viewer leaves your file alone. With `FFREPORT` set, ffmpeg can write a log. | by reading | `open`, `child` |
 
 **Get the terminal back**
 
