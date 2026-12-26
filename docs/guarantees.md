@@ -60,8 +60,8 @@ check actual pictures and playback.
 | A model is drawn alike in any unit, from 10^-36 to 10^18 | tests with a square | `check_files: check_models` |
 | A GLB is drawn from its triangles, strips and fans. One that needs `sparse` numbers or an extension is refused, and one without faces is not called broken | tests for all but the extension | `check_files: check_models` |
 | A picture that takes over a second is shown as far as it got, and the title says so. `--print` draws it whole | tests | `check_ends: check_large` |
-| A film runs in its own time, also with a changing number of frames a second | tests | `check_film: check_clock` |
-| A film that is too much for the computer drops frames rather than falls behind | nothing, tried by hand with 0.2.0 | |
+| With timely input, playback keeps pace even at variable frame rates. | tests | `check_film: check_clock` |
+| Skipping frames catches up by at most a second. Longer delays slow playback. | nothing, tried by hand with 0.2.0 | |
 | Named films need correct colour tags. Without them ffmpeg can assume BT.601 even for HD. | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
 | A film from a phone stands upright | nothing, tried by hand with 0.2.0 | |
 | A jump shows its target frame. If it stalls, press an arrow again after a second. | tests | `check_film: check_jumps`, `check_bad_jumps` |
