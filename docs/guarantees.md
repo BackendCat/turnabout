@@ -94,3 +94,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 - **Little work while a model turns.** It takes about half a processor and up to 1.5 MB a second. Space stops it.
 - **Terminals of 256 colours or without any, and `NO_COLOR`.** Every look has 24-bit colours, also in a file.
 - **Everything after `kill -9` or `kill -STOP`.** Use `reset`.
+
+## Rebuilding a release
+
+In a source checkout on Linux x86-64 with Bazelisk as bazel, Git, curl, zstd, GNU tar, gzip and a C toolchain, `tools/rebuild.sh vX.Y.Z` fetches the tag, checks the pinned Rattle compiler package, builds the program and compares the whole archive byte for byte with the download.
