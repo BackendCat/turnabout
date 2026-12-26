@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 - 2026-12-26
+
+The archive includes the program, its documents and licence texts. The separate program is still available. Its `--licenses` output now includes the texts kept outside Rattle's library.
+
 ## 0.2.1
 
 - The keys and the signals work while a model is drawn. A small file can hold a million faces that all fill the window: before, only `kill -9` ended the program then. A picture that takes over a second is shown as far as it got, and the title says "too much to draw". A closed window ends the program then too. `--print` still draws the whole model, however long that takes.

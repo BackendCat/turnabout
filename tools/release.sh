@@ -1,11 +1,15 @@
 #!/bin/bash
-# Makes the files of a release in `.scratch/release/`: the program and its SHA-256. The licences of others are in the program, see
-# `turnabout --licenses`. This publishes nothing.
+# Pack the archive and keep the original download beside it. This publishes nothing.
 # Usage: tools/release.sh VERSION PROGRAM
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+umask 022
 version=$1
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && grep -Fxq "    version = \"$version\"," MODULE.bazel || {
+  echo "expected the version in MODULE.bazel" >&2
+  exit 1
+}
 program=$2
 if [[ -n $(git status --porcelain) ]]; then
   echo "there are changes without a commit, so nobody could make the same release" >&2
@@ -21,8 +25,29 @@ if [[ $("$program" --version) != "turnabout $version" ]]; then
 fi
 "$program" --licenses | cmp - app/src/licenses.txt
 
-out=.scratch/release
-mkdir -p $out
-install -m 755 "$program" $out/turnabout
-cd $out
-sha256sum turnabout | tee turnabout.sha256
+name=turnabout-$version-linux-x86_64
+mkdir -p .scratch
+out=$(mktemp -d .scratch/pack.XXXXXXXX)
+trap 'rm -rf "${out:?}"' EXIT
+mkdir "$out/$name"
+install -m 755 "$program" "$out/$name/turnabout"
+install -m 644 app/src/licenses.txt "$out/$name/LICENSES-OF-OTHERS.txt"
+install -m 755 "$program" "$out/turnabout"
+(cd "$out" && sha256sum turnabout > turnabout.sha256)
+
+# Only tracked documents, linked files and example inputs belong in the archive.
+git -c tar.umask=0022 archive HEAD -- \
+  LICENSE README.md CHANGELOG.md docs .github/workflows/release.yml third_party/README.md \
+  third_party/ratshade/LICENSE third_party/musl/COPYRIGHT | tar -xf - -C "$out/$name"
+
+committed=$(git log -1 --format=%ct)
+(
+  cd "$out"
+  tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$committed" -c "$name" | gzip -n9 > "$name.tar.gz"
+  sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256"
+  rm -r "${name:?}"
+)
+# Leave no files from a previous version in the upload.
+rm -rf .scratch/release
+mv "$out" .scratch/release
+trap - EXIT
