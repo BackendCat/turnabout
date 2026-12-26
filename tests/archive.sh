@@ -26,6 +26,7 @@ tar -xf "$assets/$name.tar.gz" -C "$work/empty"
 folder=$work/empty/$name
 cmp README.md "$folder/README.md"
 cmp LICENSE "$folder/LICENSE"
+cmp samples/donut.glb "$folder/samples/donut.glb"
 git ls-files -z docs | while IFS= read -r -d '' file; do cmp "$file" "$folder/$file"; done
 for project in bumpalo crossbeam fdlibm flume rustix; do
   grep -qF "third_party/$project/" "$folder/LICENSES-OF-OTHERS.txt"
@@ -38,6 +39,8 @@ env -i HOME="$work/home" PATH=/usr/bin:/bin LC_ALL=C bash -euo pipefail <<'CHECK
 ./turnabout --licenses | cmp - LICENSES-OF-OTHERS.txt
 ./turnabout --print --as ascii --size 24x8 samples/rocket.glb > rocket.txt
 test -s rocket.txt
+"$PWD/turnabout" --as ascii samples/donut.glb > donut.txt
+test -s donut.txt
 ./turnabout --print --as ascii --size 36x12 | sed -E 's/\x1b\[[0-9;]*m//g; s/ +$//' > actual
 diff -u - actual <<'EXPECTED'
 
