@@ -37,7 +37,7 @@ install -m 755 "$program" "$out/turnabout"
 
 # Only tracked documents, linked files and example inputs belong in the archive.
 git -c tar.umask=0022 archive HEAD -- \
-  LICENSE README.md CHANGELOG.md docs .github/workflows/release.yml third_party/README.md \
+  LICENSE README.md CHANGELOG.md docs samples/rocket.glb .github/workflows/release.yml third_party/README.md \
   third_party/ratshade/LICENSE third_party/musl/COPYRIGHT | tar -xf - -C "$out/$name"
 
 committed=$(git log -1 --format=%ct)
