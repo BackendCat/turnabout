@@ -41,7 +41,7 @@ check actual pictures and playback.
 
 | Promise | Held by | Where |
 |---|---|---|
-| After `q`, Escape, Ctrl+C, SIGINT and SIGTERM, the terminal has its settings and its screen, also while a picture takes long | tests | `check_ends: check_large`, `check_film: check_ends`, `check_redraw: check` |
+| `q`, Escape, Ctrl+C, SIGINT and SIGTERM restore settings. Restoring the screen needs alternate screen mode 1049. | tests | `check_ends: check_large`, `check_film: check_ends`, `check_redraw: check` |
 | The mouse is off, the cursor is there and no image is left | tests of the text that is sent | `check_ends: check_traces` |
 | If the terminal answers within 0.2 seconds, nothing that it says appears at the prompt afterwards, also if you leave at once or while the mouse moves | tests, with answers and moves that come up to 0.12 seconds late | `check_ends: check_answers` |
 | A pane of tmux keeps its name | tests in tmux | `check_ends: check_tmux` |
