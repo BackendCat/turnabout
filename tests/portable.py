@@ -142,13 +142,14 @@ def session(program, end, model=True, fps=None):
         trailing = receive(LEAVE)
         assert b"\x1b[?1006l\x1b[?1002l" in trailing
         assert p.wait(timeout=3) == code, (end, p.returncode)
-        deadline = monotonic() + 2
-        while termios.tcgetattr(slave) != before and monotonic() < deadline:
-            select.select([], [], [], 0.01)
-        assert termios.tcgetattr(slave) == before
+        restored = termios.tcgetattr(slave)
+        if restored != before:
+            print("tty before, raw, restored", before, raw, restored, flush=True)
+            print("changed flags", [hex(a ^ b) for a,b in zip(before[:6],restored[:6])], flush=True)
         os.write(master, b"echo OK\n")
         assert select.select([slave], [], [], 1)[0] and os.read(slave, 64) == b"echo OK\n"
         receive(b"echo OK")
+        assert termios.tcgetattr(slave) == before, termios.tcgetattr(slave)
     finally:
         if p.poll() is None:
             p.kill()
