@@ -8,13 +8,14 @@ used to build the reference. Each case must compile before it can count.
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from portable import compare
+from portable import compare, session
 
 NATIVE = "turnabout/src/native.rs"
 MAIN = "turnabout/src/main.rs"
@@ -29,6 +30,7 @@ CASES = [
     (NATIVE, "raw.c_iflag &= !input", "raw.c_iflag &= !c::ICRNL", "raw[0]"),
     (NATIVE, "c::tcsetattr(1, c::TCSANOW, &before);", "", "restored in (before, pending)"),
     (NATIVE, "c::tcgetattr(fd, &mut current) == 0", "true", "== editing"),
+    (NATIVE, "for _ in 0..32 {", "for _ in 0..0 {", "marker in data"),
     ("turnabout/src/terminal.rs", "?1006h", "?1006l", "?1002h"),
     ("turnabout/src/turntable.rs", "from_column as f32", "column as f32", "hashes == expected"),
     ("raisedot/src/screen.rs", "self.number(colour.red as u32)", "self.number(colour.blue as u32)", "hashes == expected"),
@@ -55,6 +57,24 @@ def check(work, reference, answers):
 
         build()
         compare(program, answers, False, False)
+        # A shell writing its prompt can hold the nonblocking tty.
+        # Make a short write follow two transient errors.
+        path = work / NATIVE
+        original = path.read_text()
+        probe = original.replace("for _ in 0..32 {", "for step in 0..32 {").replace(
+            "let n = write(1, &reset[offset..]);",
+            """let n = match step {
+                0 => EAGAIN, 1 => EINTR, 2 => write(1, &reset[..5]),
+                _ => write(1, &reset[offset..]),
+            };""")
+        assert "match step" in probe
+        try:
+            path.write_text(probe)
+            build()
+            session(program, signal.SIGKILL)
+            print("recovered from busy tty, interrupt and short write", flush=True)
+        finally:
+            path.write_text(original)
         for file, old, new, wanted in CASES:
             path = work / file
             original = path.read_text()
