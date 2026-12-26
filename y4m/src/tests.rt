@@ -130,3 +130,14 @@ fn a_smaller_picture_has_the_means() {
     // A side that is larger than the frame leaves one pixel.
     assert_eq!((frames.picture(9).width(), frames.picture(9).height()), (1, 1));
 }
+
+#[test]
+#[partial]
+fn plane_extents_at_the_limits() {
+    let mut f = format(b"YUV4MPEG2 W65535 H65535 C420\n").unwrap().unwrap().0;
+    assert_eq!(f.frame_bytes(), 65535usize * 65535 + 2 * 32768 * 32768);
+    f.is_halved = false;
+    assert_eq!(f.frame_bytes(), 3usize * 65535 * 65535);
+    f.width = 0;
+    assert_eq!(f.frame_bytes(), 0);
+}

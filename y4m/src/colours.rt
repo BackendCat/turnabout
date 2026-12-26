@@ -69,7 +69,19 @@ struct Planes<'a> {
 }
 
 impl<'a> Planes<'a> {
-    fn of(format: Format, bytes: &'a [u8]) -> Planes<'a> {
+    fn of(format: Format, bytes: &'a [u8]) -> Planes<'a>
+        ensures planes {
+            let y = format.width * format.height in
+            let c = specs.chroma format.is_halved format.width format.height in
+            (result.brightness.bytes.now ≡ take y bytes.now)
+            × (result.blue.bytes.now ≡ take c (drop y bytes.now))
+            × (result.red.bytes.now ≡ drop c (drop y bytes.now))
+            × (result.brightness.width ≡ format.width)
+            × (result.blue.width ≡ specs.side format.is_halved format.width)
+            × (result.red.width ≡ result.blue.width)
+            × (result.is_halved ≡ format.is_halved)
+        }
+    {
         let (width, height) = format.colour_size();
         let (brightness, colours) = split(bytes, format.width as usize * format.height as usize);
         let (blue, red) = split(colours, width as usize * height as usize);
@@ -116,6 +128,8 @@ impl Plane<'_> {
     }
 }
 
-fn split(bytes: &[u8], at: usize) -> (&[u8], &[u8]) {
+fn split(bytes: &[u8], at: usize) -> (&[u8], &[u8])
+    ensures { (result.0.now ≡ take at bytes.now) × (result.1.now ≡ drop at bytes.now) }
+{
     bytes.split_at(at.min(bytes.len()))
 }

@@ -93,12 +93,16 @@ impl Format {
     }
 
     /// The columns and rows of a plane of colour.
-    pub(crate) fn colour_size(self) -> (u16, u16) {
+    pub(crate) fn colour_size(self) -> (u16, u16)
+        ensures { (result.0 ≡ specs.side self.is_halved self.width) × (result.1 ≡ specs.side self.is_halved self.height) }
+    {
         if self.is_halved { (self.width.div_ceil(2), self.height.div_ceil(2)) } else { (self.width, self.height) }
     }
 
     /// The bytes of one frame: a plane of brightness and two of colour.
-    pub fn frame_bytes(self) -> usize {
+    pub fn frame_bytes(self) -> usize
+        ensures { result ≡ specs.size self.is_halved self.width self.height }
+    {
         let (width, height) = self.colour_size();
         self.width as usize * self.height as usize + 2 * (width as usize * height as usize)
     }

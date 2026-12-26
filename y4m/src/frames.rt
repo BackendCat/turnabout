@@ -17,7 +17,9 @@ pub struct Frames {
 }
 
 impl Frames {
-    pub fn new(format: Format) -> Frames {
+    pub fn new(format: Format) -> Frames
+        ensures { (result.format ≡ format) × (length result.coming ≡ 0) × (length result.whole ≡ 0) }
+    {
         Frames { format, line: Some(Vec::new()), coming: Vec::new(), whole: Vec::new() }
     }
 
@@ -28,6 +30,18 @@ impl Frames {
     /// Takes some of the bytes, at least one if there is one, and never more than up to the end of a frame. Says how many, and
     /// whether that made a frame whole.
     pub fn take(&mut self, bytes: &[u8]) -> Result<(usize, bool), Broken>
+        ensures room {
+            let f = self.old.format in
+            let n = specs.size f.is_halved f.width f.height in
+            (self.new.format ≡ f) × (length self.old.coming ≤ n → length self.new.coming ≤ n)
+        }
+        ensures frame {
+            (used : ℕ) → result ≡ Ok (used, true) →
+            let f = self.old.format in
+            let n = specs.size f.is_halved f.width f.height in
+            length self.old.coming ≤ n →
+            (length self.new.whole ≡ n) × (self.new.whole ≡ self.old.coming ++ take used bytes.now)
+        }
         ensures { (used : ℕ) → (is_whole : Bool) → result ≡ Ok (used, is_whole) → used ≤ length bytes.now }
     {
         if let Some(line) = &mut self.line {

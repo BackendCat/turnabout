@@ -1,0 +1,12 @@
+-- Plane sizes in bytes, before any machine arithmetic. One byte per sample.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌
+from std.Bool use Bool, cond
+
+abbrev pub side : Bool → ℕ → ℕ
+side half n = cond half ((n + 1) / 2) n
+
+abbrev pub chroma : Bool → ℕ → ℕ → ℕ
+chroma half w h = side half w * side half h
+
+abbrev pub size : Bool → ℕ → ℕ → ℕ
+size half w h = w * h + 2 * chroma half w h

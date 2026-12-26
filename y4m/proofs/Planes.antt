@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Planes ⦃this_target : ThisTarget⦄ where
+from Rattle.y4m.crate.needs use colours-split-returns-goal
+from native.Decide use dec_lt
+from native.List use drop_of_length-le, length, take_of_length-le
+from Prim.Native.Nat use ◌≤◌
+from std.Path use ◌≡◌
+
+-- Splitting past the end gives the whole plane and no remaining bytes.
+pub colours-split-returns {𝓁} : colours-split-returns-goal {𝓁}
+colours-split-returns k =
+    let bytes = k.args.bytes.now in
+    let n = k.args.at in
+    let is = k.min.ensures.value in
+    let size = k.len.ensures.value in
+    let front = k.split_at.ensures.front in
+    let rest = k.split_at.ensures.rest in
+    elim (dec_lt (length bytes) n) [
+      | no room ↦
+          let same : k.min.result ≡ n = grind (room, is, size) in
+          grind (same, front, rest)
+      | yes short ↦
+          let all : length bytes ≤ k.min.result = grind (short, is, size) in
+          let past : length bytes ≤ n = omega short in
+          grind (front, rest, take_of_length-le bytes all, take_of_length-le bytes past,
+             drop_of_length-le bytes all, drop_of_length-le bytes past)
+    ]
