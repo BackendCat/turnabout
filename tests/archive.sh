@@ -1,0 +1,41 @@
+#!/bin/bash
+# Same arguments as tools/release.sh. Leave the checked files for upload.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+name=turnabout-$1-linux-x86_64
+work=$(mktemp -d)
+trap 'rm -rf "${work:?}"' EXIT
+
+tools/release.sh "$@"
+mv .scratch/release "$work/first"
+(umask 077; tools/release.sh "$@")
+diff -r "$work/first" .scratch/release
+assets=$PWD/.scratch/release
+(cd "$assets" && sha256sum -c "$name.tar.gz.sha256")
+mkdir "$work/empty" "$work/home"
+tar -xf "$assets/$name.tar.gz" -C "$work/empty"
+folder=$work/empty/$name
+cmp README.md "$folder/README.md"
+cmp LICENSE "$folder/LICENSE"
+git ls-files -z docs | while IFS= read -r -d '' file; do cmp "$file" "$folder/$file"; done
+for project in bumpalo crossbeam fdlibm flume rustix; do
+  grep -qF "third_party/$project/" "$folder/LICENSES-OF-OTHERS.txt"
+done
+(cd "$assets" && sha256sum -c turnabout.sha256)
+cmp "$assets/turnabout" "$folder/turnabout"
+
+cd "$folder"
+env -i HOME="$work/home" PATH=/usr/bin:/bin LC_ALL=C bash -euo pipefail <<'CHECK'
+./turnabout --licenses | cmp - LICENSES-OF-OTHERS.txt
+./turnabout --print --as ascii --size 24x8 | sed -E 's/\x1b\[[0-9;]*m//g; s/ +$//' > actual
+diff -u - actual <<'EXPECTED'
+          .
+      .+++===-.
+     :+.  *: ..:
+     :.  -*.:-.==
+       :++::.  *+
+       ==.---:==
+       -.==
+
+EXPECTED
+CHECK

@@ -18,6 +18,7 @@ jobs:
   # Jobs of their own, so that no code of the build or of its tests runs where these rights are.
   attest:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -30,7 +31,9 @@ jobs:
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: turnabout
+          subject-path: |
+            *.tar.gz
+            turnabout
 
   draft:
     needs: attest
@@ -48,7 +51,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # The tag may have been moved since the build began.
-          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          # Resolve the tag itself, including annotated tags. A branch can have the same name.
+          object=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | .type + " " + .sha')
+          while [[ $object == tag\ * ]]; do
+            object=$(gh api "repos/$GH_REPO/git/tags/${object#tag }" --jq '.object | .type + " " + .sha')
+          done
+          [[ $object == "commit $GITHUB_SHA" ]]
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "${GITHUB_REPOSITORY#*/} ${GITHUB_REF_NAME#v}" --notes "Built from $GITHUB_SHA." turnabout turnabout.sha256
+            --title "${GITHUB_REPOSITORY#*/} ${GITHUB_REF_NAME#v}" --notes "Built from $GITHUB_SHA." ./*.tar.gz ./*.sha256 turnabout

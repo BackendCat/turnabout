@@ -51,8 +51,8 @@ jobs:
       - name: The notices in the program are those of its parts
         run: python3 tools/licenses.py && git diff --exit-code app/src/licenses.txt
 
-      - name: File of the release
-        run: tools/release.sh "$VERSION" bazel-bin/app/turnabout
+      - name: Pack twice and try the example in an empty folder
+        run: tests/archive.sh "$VERSION" bazel-bin/app/turnabout
 
       # Before anything of pip or apt runs here, since that could change the file. A test that fails later still ends this job, and
       # then nothing is signed.
@@ -66,12 +66,13 @@ jobs:
       # What is tested is the file that people download.
       - name: Files, pictures, films and ways out in a terminal
         run: |
-          (cd .scratch/release && sha256sum -c turnabout.sha256)
+          tar -xf .scratch/release/*.tar.gz -C "$RUNNER_TEMP"
+          program="$RUNNER_TEMP/turnabout-$VERSION-linux-x86_64/turnabout"
           sudo apt-get update -qq && sudo apt-get install -qq ffmpeg tmux > /dev/null
           python3 -m venv "$RUNNER_TEMP/python" && "$RUNNER_TEMP/python/bin/pip" install --quiet pillow==12.0.0
-          "$RUNNER_TEMP/python/bin/python" tools/check_redraw.py .scratch/release/turnabout samples/donut.glb
+          "$RUNNER_TEMP/python/bin/python" tools/check_redraw.py "$program" samples/donut.glb
           for check in files ends film; do
-            "$RUNNER_TEMP/python/bin/python" "tools/check_$check.py" .scratch/release/turnabout
+            "$RUNNER_TEMP/python/bin/python" "tools/check_$check.py" "$program"
           done
 
       - name: Disk and memory
