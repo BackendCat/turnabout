@@ -13,19 +13,6 @@ The [Rattle](https://github.com/anthropics/rattle) viewer is built without proof
 
 Use files you trust. If you use 0.3.1, update before opening GLB files. Even a small model with many materials sharing one image can exhaust memory in that version.
 
-## Example
-
-Run `./turnabout` for a knot. The archives include the donut. With the single file, [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into `samples/`.
-Drag to turn it, press `m` to [switch views](#looks) and `q` to quit.
-
-```sh
-./turnabout --as ascii samples/donut.glb
-```
-
-![A pink donut turns in a terminal. A drag turns it in coloured blocks. The views use letters, blocks, dots, outlines and pixels.](docs/donut.gif)
-
-Recorded in Konsole.
-
 ## Try it
 
 The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.4/turnabout-0.3.4-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.4/turnabout-0.3.4-linux-x86_64.tar.gz.sha256).
@@ -48,6 +35,19 @@ Without a file it shows a knot that turns: drag it, and leave with `q`. Then giv
 ```
 
 `gh attestation verify turnabout --repo BackendCat/turnabout` asks whether GitHub built it from this repository. [This workflow](.github/workflows/release.yml) does.
+
+## Example
+
+The archives include `samples/donut.glb`. With the single file, [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into a new `samples/` folder.
+Drag to turn it, press `m` to [switch views](#looks) and `q` to quit.
+
+```sh
+./turnabout --as ascii samples/donut.glb
+```
+
+![A pink donut turns in a terminal. A drag turns it in coloured blocks. The views use letters, blocks, dots, outlines and pixels.](docs/donut.gif)
+
+Recorded in Konsole.
 
 | Do | To |
 |---|---|
