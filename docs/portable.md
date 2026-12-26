@@ -59,9 +59,9 @@ Run this inside the extracted folder in a UTF-8 terminal.
 ./turnabout --as ascii samples/donut.glb
 ```
 
-Drag to turn it, press `m` to change views and `q` or Ctrl+C to leave.
-If dragging selects text, use the arrow keys. Run `./turnabout` for a
-knot. Only films need `ffmpeg` in your PATH.
+Drag or use arrows to turn it. Press `m` for views, `q` or Ctrl+C to quit.
+Run `./turnabout` for a knot. Models, PNG and JPEG need no `ffmpeg`.
+Other images and named films use `ffmpeg` from `PATH`.
 
 ## What the checks cover
 
