@@ -28,11 +28,11 @@ Recorded in Konsole.
 
 ## Try it
 
-The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.3/turnabout-0.3.3-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.3/turnabout-0.3.3-linux-x86_64.tar.gz.sha256).
+The [archive](https://github.com/BackendCat/turnabout/releases/download/v0.3.4/turnabout-0.3.4-linux-x86_64.tar.gz) includes the donut, rocket, README, documents and licences. [SHA-256](https://github.com/BackendCat/turnabout/releases/download/v0.3.4/turnabout-0.3.4-linux-x86_64.tar.gz.sha256).
 
 <!-- script -->
 ```sh
-curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.3/turnabout{,.sha256}" &&
+curl -fLO "https://github.com/BackendCat/turnabout/releases/download/v0.3.4/turnabout{,.sha256}" &&
   sha256sum -c turnabout.sha256 &&
   chmod +x turnabout &&
   ./turnabout

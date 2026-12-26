@@ -16,7 +16,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: BackendCat/rattle-prebuilt/portable/reference@f1f7c8471dd108cc0783dfbda7f425a9397a53dc
+      - uses: BackendCat/rattle-prebuilt/portable/reference@335a9a7b9e341c9f3eeb9ab70cf667a634e20ecd
         with:
           token: ${{ github.token }}
 
@@ -32,7 +32,7 @@ jobs:
       contents: read
     steps:
       - id: record
-        uses: BackendCat/rattle-prebuilt/portable@f1f7c8471dd108cc0783dfbda7f425a9397a53dc
+        uses: BackendCat/rattle-prebuilt/portable@335a9a7b9e341c9f3eeb9ab70cf667a634e20ecd
         with:
           app: turnabout
 
@@ -55,7 +55,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: BackendCat/rattle-prebuilt/portable@f1f7c8471dd108cc0783dfbda7f425a9397a53dc
+      - uses: BackendCat/rattle-prebuilt/portable@335a9a7b9e341c9f3eeb9ab70cf667a634e20ecd
         with:
           app: turnabout
           answers: ${{ needs.answers.outputs.answers }}
@@ -73,7 +73,7 @@ jobs:
       digest: ${{ steps.check.outputs.digest }}
     steps:
       - id: check
-        uses: BackendCat/rattle-prebuilt/portable/gate@f1f7c8471dd108cc0783dfbda7f425a9397a53dc
+        uses: BackendCat/rattle-prebuilt/portable/gate@335a9a7b9e341c9f3eeb9ab70cf667a634e20ecd
         with:
           name: turnabout
           answers: ${{ needs.answers.outputs.answers }}
@@ -90,7 +90,7 @@ jobs:
       contents: write
     steps:
       - id: check
-        uses: BackendCat/rattle-prebuilt/portable/gate@f1f7c8471dd108cc0783dfbda7f425a9397a53dc
+        uses: BackendCat/rattle-prebuilt/portable/gate@335a9a7b9e341c9f3eeb9ab70cf667a634e20ecd
         with:
           name: turnabout
           answers: ${{ needs.answers.outputs.answers }}

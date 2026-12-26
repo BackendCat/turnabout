@@ -5,14 +5,14 @@ The release compares frames with the x86-64-v3 Linux program. That viewer
 also runs without proofs. Its Rattle build checks proofs of some parts
 separately. See `docs/guarantees.md` in the archive.
 
-| System | Archive for 0.3.3 |
+| System | Archive for 0.3.4 |
 | --- | --- |
-| Apple silicon | `turnabout-0.3.3-macos-arm64-unproved.tar.gz` |
-| Intel Mac | `turnabout-0.3.3-macos-x86_64-unproved.tar.gz` |
-| Linux ARM64 | `turnabout-0.3.3-linux-arm64-unproved.tar.gz` |
-| Older x86-64 Linux, no AVX2 needed | `turnabout-0.3.3-linux-x86_64-old-unproved.tar.gz` |
+| Apple silicon | `turnabout-0.3.4-macos-arm64-unproved.tar.gz` |
+| Intel Mac | `turnabout-0.3.4-macos-x86_64-unproved.tar.gz` |
+| Linux ARM64 | `turnabout-0.3.4-linux-arm64-unproved.tar.gz` |
+| Older x86-64 Linux, no AVX2 needed | `turnabout-0.3.4-linux-x86_64-old-unproved.tar.gz` |
 
-A [release](https://github.com/BackendCat/turnabout/releases/tag/v0.3.3)
+A [release](https://github.com/BackendCat/turnabout/releases/tag/v0.3.4)
 can have just the regular Linux files. Each optional archive has a matching
 `.sha256` file. The bare `turnabout` download is for x86-64-v3 Linux only.
 
@@ -25,14 +25,14 @@ On Linux replace the first line with `platform=linux-arm64` or
 
 ```sh
 platform=macos-$(uname -m)
-name=turnabout-0.3.3-$platform-unproved
+name=turnabout-0.3.4-$platform-unproved
 file=$name.tar.gz
-url=https://github.com/BackendCat/turnabout/releases/download/v0.3.3
+url=https://github.com/BackendCat/turnabout/releases/download/v0.3.4
 curl -fLO "$url/$file" &&
   curl -fLO "$url/$file.sha256" &&
   shasum -a 256 -c "$file.sha256" &&
   gh attestation verify "$file" --repo BackendCat/turnabout \
-    --source-ref refs/tags/v0.3.3 \
+    --source-ref refs/tags/v0.3.4 \
     --signer-workflow BackendCat/turnabout/.github/workflows/unproved.yml &&
   tar -xzf "$file" &&
   cd "$name" &&
