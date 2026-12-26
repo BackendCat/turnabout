@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.photo.crate.given use turn-impl-Turn-applied-given
+from RattleIntegers.Integer use pos
+from std.Path use ◌≡◌
+
+abbrev pub turn-impl-Turn-applied {𝓁} : turn-impl-Turn-applied-given {𝓁, _}
+turn-impl-Turn-applied = record {
+    loop-y = λ now. (pos now.upright.width ≡ now.width) × (pos now.upright.height ≡ now.height);
+    loop-x = λ now. (pos now.upright.width ≡ now.width) × (pos now.upright.height ≡ now.height);
+}

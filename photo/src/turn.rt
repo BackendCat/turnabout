@@ -1,5 +1,8 @@
 use raisedot::{Picture, Rgb};
 
+ghost { from std.Bool use cond };
+ghost { from Rattle.raisedot.specs.Frames use Paints, pixel_at };
+
 /// What to do with a stored picture before it is shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Turn {
@@ -29,19 +32,47 @@ impl Turn {
     }
 
     /// The stored picture, the right way up. Its sides have at most 65,535 pixels.
-    pub fn applied(self, stored: &Picture) -> Picture {
+    pub fn applied(self, stored: &Picture) -> Picture
+        ensures {
+            (result.width ≡ cond self.transposed stored.now.height stored.now.width)
+            × (result.height ≡ cond self.transposed stored.now.width stored.now.height)
+        }
+    {
         let (width, height) =
             if self.transposed { (stored.height(), stored.width()) } else { (stored.width(), stored.height()) };
         let mut upright = Picture::new(width as u16, height as u16, Rgb::BLACK);
         for y in 0..height {
             for x in 0..width {
-                let from_x = if self.mirrored { width - 1 - x } else { x };
-                let from_y = if self.flipped { height - 1 - y } else { y };
-                let colour = if self.transposed { stored.at(from_y, from_x) } else { stored.at(from_x, from_y) };
-                upright.put(x, y, colour);
+                let (sx, sy) = self.source(width, height, x, y);
+                copy(stored, &mut upright, x, y, sx, sy);
             }
         }
         upright
     }
+
+    #[inline(always)]
+    fn source(self, width: i32, height: i32, x: i32, y: i32) -> (i32, i32)
+        requires { (pos 0 ≤ℤ x) × (x <ℤ width) × (pos 0 ≤ℤ y) × (y <ℤ height) }
+        ensures {
+            (pos 0 ≤ℤ result.0) × (result.0 <ℤ cond self.transposed height width)
+            × (pos 0 ≤ℤ result.1) × (result.1 <ℤ cond self.transposed width height)
+        }
+    {
+        let from_x = if self.mirrored { width - 1 - x } else { x };
+        let from_y = if self.flipped { height - 1 - y } else { y };
+        if self.transposed { (from_y, from_x) } else { (from_x, from_y) }
+    }
 }
 
+// Picture::at and put tolerate coordinates outside the image. Require
+// actual pixels at both ends here, including for a non-square rotation.
+#[inline(always)]
+fn copy(stored: &Picture, upright: &mut Picture, x: i32, y: i32, sx: i32, sy: i32)
+    requires {
+        (pos 0 ≤ℤ sx) × (sx <ℤ pos stored.now.width) × (pos 0 ≤ℤ sy) × (sy <ℤ pos stored.now.height)
+        × (pos 0 ≤ℤ x) × (x <ℤ pos upright.old.width) × (pos 0 ≤ℤ y) × (y <ℤ pos upright.old.height)
+    }
+    ensures { Paints x y (pixel_at stored.now sx sy) upright.old upright.new }
+{
+    upright.put(x, y, stored.at(sx, sy));
+}
