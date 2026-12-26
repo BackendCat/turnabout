@@ -144,6 +144,17 @@ For films with sound, take [mpv](https://mpv.io). For photos alone, [chafa](http
 
 ## Build it yourself
 
+In a fresh clone on x86-64 Linux with AVX2 and Docker, run
+`./tools/prove.sh` from the top folder. Allow 16 GB of RAM and
+30 GB of free disk. The first run downloads a 2.9 GB unofficial
+[Rattle image](https://github.com/BackendCat/rattle-prebuilt)
+and any project dependencies. It checks a temporary copy.
+The clone stays read-only. Build outputs go away on exit.
+
+This checks keys, photo, shell, room and y4m with raisedot 0.3.1.
+The child process wrapper and the application are outside the proof.
+To build and test those too, follow the steps below.
+
 Get Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56`, already built from [rattle-prebuilt](https://github.com/BackendCat/rattle-prebuilt) or [from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), and [raisedot](https://github.com/BackendCat/raisedot) 0.3.1. Then:
 
 ```sh
