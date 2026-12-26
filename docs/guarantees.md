@@ -13,7 +13,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 | Promise | Held by | Where |
 |---|---|---|
 | A damaged file is shown as far as it goes, or refused with one line that names it. It never ends the program by a crash | tests with 2000 damaged PNG, JPEG, GLB, OBJ, STL and film files | `check_files: check_damaged` |
-| Whatever the model, `q`, Escape, Ctrl+C, the signals to end and a closed window end the program within a second | tests with a million faces that all fill the window | `check_ends: check_large` |
+| Whatever the model, `q`, Escape, Ctrl+C, the signals to end and a closed window end the program within a second. Not with `--print`: see below | tests with a million faces that all fill the window, and with 200,000 long, thin ones in a large window | `check_ends: check_large`, `check_many_lines` |
 | A photo or a model with its view takes at most 1 GB of memory. A file that claims more is refused before the memory is taken. The lines of a model are not counted: see below | nothing for the program, tried by hand with 0.2.0: 626 MB at most; proof that counting does not run over | `room` |
 | No other file is read and nothing is fetched, whatever the file names: no materials, images, playlists, parts or numbered images | tests for films; nothing, tried by hand, for models | `check_film: check_other_files` |
 | Only `ffmpeg` from your `PATH` is started, never by a shell, and only for a file that is no PNG or JPEG and does not end with `.obj`, `.stl` or `.glb` | tests | `child: words_arrive_as_they_are`, `check_film: check_names` |
@@ -29,7 +29,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 |---|---|---|
 | After `q`, Escape, Ctrl+C, SIGINT and SIGTERM, the terminal has its settings and its screen, also while a picture takes long | tests | `check_ends: check_large`, `check_film: check_ends`, `check_redraw: check` |
 | The mouse is off, the cursor is there and no image is left | tests of the text that is sent | `check_ends: check_traces` |
-| Nothing appears at the prompt afterwards, also if you leave before the terminal has answered or with the mouse on its way | tests, with an answer that comes within 0.12 seconds. The program waits 0.2 | `check_ends: check_answers` |
+| If the terminal answers within 0.2 seconds, nothing that it says appears at the prompt afterwards, also if you leave at once or while the mouse moves | tests, with answers and moves that come up to 0.12 seconds late | `check_ends: check_answers` |
 | A pane of tmux keeps its name | tests in tmux | `check_ends: check_tmux` |
 | A closed window ends turnabout and ffmpeg | tests | `check_ends: check_large`, `check_film: check_closed_window` |
 | However it ends, no `ffmpeg` is left. After `kill -9` it ends at its next picture | tests | `check_film: check_ends`, `child: nothing_that_it_started_is_left` |
@@ -45,7 +45,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 | A model is seen whole, not mirrored and the right way up: y for GLB and OBJ, z for STL, with the places that a GLB gives its parts | tests for a part that is turned or scaled; nothing, tried by hand, for the rest | `check_files: check_models` |
 | A model is drawn alike in any unit, from 10^-36 to 10^18 | tests with a square | `check_files: check_models` |
 | A GLB is drawn from its triangles, strips and fans. One that needs `sparse` numbers or an extension is refused, and one without faces is not called broken | tests for all but the extension | `check_files: check_models` |
-| A picture that takes over a second is shown as far as it got, and the title says so | tests | `check_ends: check_large` |
+| A picture that takes over a second is shown as far as it got, and the title says so. `--print` draws it whole | tests | `check_ends: check_large` |
 | A film runs in its own time, also with a changing number of frames a second | tests | `check_film: check_clock` |
 | A film that is too much for the computer drops frames rather than falls behind | nothing, tried by hand with 0.2.0 | |
 | A film has its colours, small or large, whatever range or depth it is stored in | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
@@ -85,7 +85,9 @@ A program that refuses every file would keep most rows. So: the files in `sample
 
 - **That a stranger's film is harmless.** Every file of an unknown kind goes to ffmpeg, which knows many formats and has your files and your network. Open a film that you don't trust in a container or as another user, or not at all.
 - **A limit for ffmpeg.** Its memory and its processor time are not counted.
-- **A limit for `lines`.** In the second that a drawing may take, a model made for it can fill some 0.5 GB with lines, beside the 1 GB.
+- **A limit for `lines`.** In the second that a drawing may take, a model made for it can fill up to about 1 GB with lines in a very large window, beside the 1 GB.
+- **A limit of time for `--print`.** A model is drawn whole, however long that takes: a million faces that all fill the window took 53 seconds. `timeout` helps.
+- **That the shell gets what you type ahead.** What you type while the program is still leaving can be lost.
 - **That a cut or damaged file is marked.** What can be read is shown, and check sums are not compared.
 - **Pixels that are not square.** Films with such ones come out too narrow or too wide.
 - **Colours of single corners (`COLOR_0`), animated models, Draco, sound, subtitles, repeated GIFs.** Use [ratshade](https://github.com/ay27/ratshade) or [mpv](https://mpv.io).

@@ -2,8 +2,8 @@
 
 ## 0.2.1
 
-- The keys and the signals work while a model is drawn. A small file can hold a million faces that all fill the window: before, only `kill -9` ended the program then. A picture that takes over a second is shown as far as it got, and the title says "too much to draw". A closed window ends the program then too.
-- The terminal's answer about images and the last moves of the mouse no longer land at the shell's prompt if you leave at once.
+- The keys and the signals work while a model is drawn. A small file can hold a million faces that all fill the window: before, only `kill -9` ended the program then. A picture that takes over a second is shown as far as it got, and the title says "too much to draw". A closed window ends the program then too. `--print` still draws the whole model, however long that takes.
+- The terminal's answers and the last moves of the mouse no longer land at the shell's prompt, if the terminal answers within 0.2 seconds. What you type for the shell while the program is still leaving can be lost.
 - tmux and screen are not asked about images. They took the question for a new name of the pane. `--as pixels` still sends some.
 - A JPEG that stores red, green and blue has its colours. Before, they were wrong.
 - GLB: strips and fans are drawn. A file whose faces need `sparse` numbers is refused, and was shown wrong. A file with only points or lines has "no faces in it", and is not called broken.

@@ -20,7 +20,7 @@ chmod +x turnabout
 ./turnabout
 ```
 
-`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether our [workflow](.github/workflows/release.yml) built it.
+`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether GitHub built it from this repository. [This workflow](.github/workflows/release.yml) does.
 
 Without a file it shows a knot. Then give it one of yours:
 
@@ -95,7 +95,7 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 - Films: no sound and no subtitles. By name, a film is scaled down to 800 pixels on its longer side, and one in HD that does not say which colours it has may be a shade off. A name that ends with `.obj`, `.stl` or `.glb` is always a model. From a pipe, it has to be 4:2:0 or 4:4:4 in 8 bits, which `-pix_fmt yuv420p` makes of any other. A frame that comes late is dropped. 1920 by 1080 keeps its 25 frames a second in 120 by 40 cells. Pixels that are not square are shown as squares.
 - A house of 27,000 faces with images is drawn 29 times a second in 110 by 34 cells (Core Ultra 9 285H). That sends 0.5 MB a second, too much for a slow SSH connection.
 - A file and the view of it may take **1 GB of memory** together, which is a photo of about 75 megapixels. More is refused with a message. What `ffmpeg` takes is not counted: 180 MB for 1080p, 520 MB for 4K.
-- A model that takes over a second to draw is shown as far as it got, and the title says so.
+- A model that takes over a second to draw is shown as far as it got, and the title says so. With `--print` it is drawn whole, however long that takes: `timeout` helps.
 - In names, characters that are not one column wide are spelled by their numbers, such as `\u{6e56}`.
 - Every way out gives a working terminal back and ends `ffmpeg`: the keys, an error, a closed window, and the signals to end. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
 
