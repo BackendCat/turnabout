@@ -34,7 +34,7 @@ Without a file it shows a knot that turns: drag it, and leave with `q`. Then giv
 ./turnabout film.mp4        # a film, without sound: most that your ffmpeg reads
 ```
 
-`gh attestation verify turnabout --repo BackendCat/turnabout` asks whether GitHub built it from this repository. [This workflow](.github/workflows/release.yml) does.
+Sign in with `gh auth login`. Check the [build](.github/workflows/release.yml) with `gh attestation verify turnabout --repo BackendCat/turnabout`.
 
 ## Example
 

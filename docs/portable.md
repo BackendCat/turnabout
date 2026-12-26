@@ -18,10 +18,10 @@ can have just the regular Linux files. Each optional archive has a matching
 
 ## Download and check
 
-Use an empty folder and [GitHub CLI](https://cli.github.com/) for the
-attestation. A Mac running the shell under Rosetta will select Intel.
-On Linux replace the first line with `platform=linux-arm64` or
-`platform=linux-x86_64-old` and use `sha256sum -c` in place of `shasum -a 256 -c`.
+In an empty folder, sign in to [GitHub CLI](https://cli.github.com/) with
+`gh auth login`. Rosetta selects Intel. On Linux start with
+`platform=linux-arm64` or `platform=linux-x86_64-old` and replace
+`shasum -a 256 -c` with `sha256sum -c`.
 
 ```sh
 platform=macos-$(uname -m)
