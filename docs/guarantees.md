@@ -46,7 +46,7 @@ check actual pictures and playback.
 | If the terminal answers within 0.2 seconds, nothing that it says appears at the prompt afterwards, also if you leave at once or while the mouse moves | tests, with answers and moves that come up to 0.12 seconds late | `check_ends: check_answers` |
 | A pane of tmux keeps its name | tests in tmux | `check_ends: check_tmux` |
 | A closed window ends turnabout and ffmpeg | tests | `check_ends: check_large`, `check_film: check_closed_window` |
-| However it ends, no `ffmpeg` is left. After `kill -9` it ends at its next picture | tests | `check_film: check_ends`, `child: nothing_that_it_started_is_left` |
+| Normal exit stops `ffmpeg`. After `kill -9` a stalled decoder may survive. | tests | `check_film: check_ends`, `child: nothing_that_it_started_is_left` |
 | A terminal that has stopped reading does not hold the end up, and has its settings back | tests | `check_ends: check_deaf_terminal` |
 
 **Look**
