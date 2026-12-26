@@ -142,14 +142,22 @@ def session(program, end, model=True, fps=None):
         trailing = receive(LEAVE)
         assert b"\x1b[?1006l\x1b[?1002l" in trailing
         assert p.wait(timeout=3) == code, (end, p.returncode)
+        # Darwin marks input pending on the return to canonical mode.
+        # Check every other flag now and the entire state after one line.
+        pending = before.copy()
+        if sys.platform == "darwin":
+            pending[3] |= getattr(termios, "PENDIN", 0x20000000)
+        deadline = monotonic() + 2
+        while termios.tcgetattr(slave) not in (before, pending) and monotonic() < deadline:
+            select.select([], [], [], 0.01)
         restored = termios.tcgetattr(slave)
+        assert restored in (before, pending), (before, restored)
         if restored != before:
-            print("tty before, raw, restored", before, raw, restored, flush=True)
-            print("changed flags", [hex(a ^ b) for a,b in zip(before[:6],restored[:6])], flush=True)
+            print("PENDIN set before the first line", flush=True)
         os.write(master, b"echo OK\n")
         assert select.select([slave], [], [], 1)[0] and os.read(slave, 64) == b"echo OK\n"
         receive(b"echo OK")
-        assert termios.tcgetattr(slave) == before, termios.tcgetattr(slave)
+        assert termios.tcgetattr(slave) == before, (before, termios.tcgetattr(slave))
     finally:
         if p.poll() is None:
             p.kill()

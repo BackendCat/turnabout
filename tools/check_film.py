@@ -1,7 +1,7 @@
 """Checks films that the program opens by name: that names arrive whole and no other file is read, what it says when something is
 wrong, the colours, the jumps, and that every way out leaves no ffmpeg and the terminal as it was. Needs ffmpeg.
 
-    check_film.py path/to/turnabout
+    check_film.py path/to/turnabout [--rescue]  (use --rescue for the optional build)
 """
 
 import os
@@ -89,7 +89,20 @@ def wait_for(run, is_so, seconds=10):
 
 def children(run):
     with open(f"/proc/{run.child}/task/{run.child}/children") as file:
-        return [int(child) for child in file.read().split()]
+        found = [int(child) for child in file.read().split()]
+    if sys.argv[2:] == ["--rescue"]:
+        # In a portable build one copy of the viewer watches the tty until
+        # we quit. Count decoders here. family() still checks every exit.
+        helpers = []
+        for pid in found:
+            try:
+                if os.path.samefile(f"/proc/{pid}/exe", PROGRAM):
+                    helpers.append(pid)
+            except FileNotFoundError:
+                pass
+        check(len(helpers) == 1, f"expected one terminal helper, got {helpers}")
+        found.remove(helpers[0])
+    return found
 
 
 def is_gone(process):

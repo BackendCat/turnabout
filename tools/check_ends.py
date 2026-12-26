@@ -19,7 +19,7 @@ import tempfile
 import termios
 import time
 
-from capture import ATTRIBUTES
+from capture import ATTRIBUTES, Terminal
 from check_redraw import SECOND_SCREEN, Run
 from glb import write_glb
 
@@ -126,6 +126,21 @@ def check_many_lines():
         finally:
             run.stop()
     print("many lines in a large window don't hold up the way out")
+
+
+def check_cut_glyph():
+    terminal = Terminal(20, 10)
+    terminal.is_ending = True
+    end = b"\x1b\\\x1b[?1049l"
+    for start in (b"\xe2", b"\xe2\x96"):
+        rest = terminal.feed(start + end[:1])
+        check(not terminal.feed(rest + end[1:]), "reset after a partial glyph")
+    for start in (b"\xff", b"\xe2!"):
+        try:
+            terminal.feed(start + end)
+        except UnicodeDecodeError:
+            continue
+        check(False, "accepted invalid text")
 
 
 def check_traces():
@@ -291,6 +306,7 @@ if __name__ == "__main__":
         os.chdir(folder)
         check_large()
         check_many_lines()
+        check_cut_glyph()
         check_traces()
         check_deaf_terminal()
         check_quiet()

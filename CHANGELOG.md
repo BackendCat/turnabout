@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 - 2026-12-26
+
+The archives now include the donut in the first example.
+[Optional unproved builds](docs/portable.md) run on Apple silicon,
+Intel Macs, ARM64 Linux and older x86-64 Linux PCs.
+
 ## 0.3.0 - 2026-12-26
 
 Use `--plain` to write a single ASCII frame without terminal escapes. Existing output modes stay the same.
