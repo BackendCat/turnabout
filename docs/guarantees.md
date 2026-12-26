@@ -59,7 +59,7 @@ check actual pictures and playback.
 | A model is seen whole, not mirrored and the right way up: y for GLB and OBJ, z for STL, with the places that a GLB gives its parts | tests for a part that is turned or scaled; nothing, tried by hand, for the rest | `check_files: check_models` |
 | A model is drawn alike in any unit, from 10^-36 to 10^18 | tests with a square | `check_files: check_models` |
 | A GLB is drawn from its triangles, strips and fans. One that needs `sparse` numbers or an extension is refused, and one without faces is not called broken | tests for all but the extension | `check_files: check_models` |
-| A picture that takes over a second is shown as far as it got, and the title says so. `--print` draws it whole | tests | `check_ends: check_large` |
+| The title marks partial views after about a second. Outlines can take another second. `--print` draws the whole model. | tests | `check_ends: check_large` |
 | With timely input, playback keeps pace even at variable frame rates. | tests | `check_film: check_clock` |
 | Skipping frames catches up by at most a second. Longer delays slow playback. | nothing, tried by hand with 0.2.0 | |
 | Named films need correct colour tags. Without them ffmpeg can assume BT.601 even for HD. | tests for both matrices; nothing, tried by hand, for range and 10 bits | `check_film: check_colours` |
@@ -99,7 +99,7 @@ check actual pictures and playback.
 
 - **That a stranger's film is harmless.** Every file of an unknown kind goes to ffmpeg, which knows many formats and has your files and your network. Open a film that you don't trust in a container or as another user, or not at all.
 - **A limit for ffmpeg.** Its memory and its processor time are not counted.
-- **A limit for `lines`.** In the second that a drawing may take, a model made for it can fill up to about 1 GB with lines in a very large window, beside the 1 GB.
+- **A limit for `lines`.** In a very large window a model can need about 1 GB for lines alone, beyond the 1 GB estimate.
 - **A limit of time for `--print`.** A model is drawn whole, however long that takes: a million faces that all fill the window took 53 seconds. `timeout` helps.
 - **That the shell gets what you type ahead.** What you type while the program is still leaving can be lost.
 - **That a cut or damaged file is marked.** What can be read is shown, and check sums are not compared.

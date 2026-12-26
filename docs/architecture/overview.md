@@ -15,7 +15,7 @@ A file becomes a photo or a model once, at the start. After that a loop runs: wa
 2. **Events.** `keys` takes the first whole event from the front of the bytes: a key, an arrow, a press, a drag, a turn of the wheel. A sequence can come in pieces, so its start stays until the rest is there. A lone Escape byte could be such a start. It counts as the key once nothing has followed for a tenth of a second.
 3. **Who takes it.** `stage.rt` keeps what is the same everywhere: leave, the next look, draw again. All else goes to the scene, by `Scene::take`. A scene changes its own state, such as the angle of a model or the middle of a photo, and says whether that changes what is seen.
 4. **Drawing.** Only then is there a new frame, and at most one in a thirtieth of a second. Ten drags in that time make one frame. If nobody touches a photo, nothing is computed and nothing is sent.
-5. **Listening meanwhile.** A model from a stranger can take minutes to draw. So whoever draws one asks `Watch` all the time whether to go on. It looks at the keys and the signals each 50 milliseconds. One that ends the program ends the picture too, and other keys wait until it is there. After a second it says no, and what was drawn until then is shown.
+5. **Listening meanwhile.** While drawing a model, `Watch` checks the clock every 64 calls and polls for keys and signals about every 50 ms. A request to leave interrupts drawing. Other keys wait. After about a second, surfaces may appear unfinished and outlines may take another second.
 
 Time comes in the same way: `Scene::advance` says whether it changed anything, and `Scene::next_change` when it will.
 
