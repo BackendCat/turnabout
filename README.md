@@ -11,6 +11,8 @@ The [Rattle](https://github.com/anthropics/rattle) viewer is built without proof
 
 [Try it](#try-it) with one 1.1 MB file for x86-64-v3 Linux. [Mac, ARM Linux and older PCs](docs/portable.md) have optional unproved archives. Films also need `ffmpeg`.
 
+Use files you trust. In 0.3.1 a small GLB with many materials sharing one image can use more than 1 GB and exhaust memory.
+
 ## Example
 
 Run `./turnabout` for a knot. The archives include the donut. With the single file, [download the donut](https://raw.githubusercontent.com/BackendCat/turnabout/eb986fc3e5d7186c52ad01d2a2b7f808cc1fa5b9/samples/donut.glb) into `samples/`.
@@ -69,11 +71,11 @@ Without a file it shows a knot that turns: drag it, and leave with `q`. Then giv
 | `lines` | Braille too. The outline and the sharp edges of a model |
 | `pixels` | A terminal that knows [kitty's images](https://sw.kovidgoyal.net/kitty/graphics-protocol/), such as kitty or Ghostty; tried in Konsole. Photos start with it there |
 
-A photo has no outline, so `lines` shows it as dots. Printed, `pixels` are dots too.
+A photo has no outline, so `lines` shows it as dots. With `--print`, `pixels` also uses dots.
 
 ## Films
 
-For a file that is no photo or model of its own formats, the program starts the `ffmpeg` in your `PATH`, and ends it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If there is none at that place, the film goes on where it was.
+For other files, the program starts `ffmpeg` from your `PATH` and stops it when you leave. A jump starts it anew at the other place. On a laptop the picture was there after 0.1 to 0.4 seconds in 1080p, and after up to 0.8 in 4K. If the jump fails, playback continues from the previous position.
 
 If there is no `ffmpeg`, you get a line for your file that shows it through a pipe, to paste into a shell such as Bash. A pipe also helps when the film is on another machine, or needs other options:
 
@@ -120,9 +122,9 @@ The existing `--print --as ascii` still includes colour codes.
 
 That is the knot again, in colour on your screen. Name a file at the end to print that instead, such as [the rocket](samples/rocket.glb) of this repository.
 
-The status is 0 if there was something to show, 1 if not, and 128 and the signal's number after a signal. A damaged file may still show, and of a film only the first picture is tried. For a name that starts with `--`, write `./` before it.
+The status is 0 if there was something to show, 1 if not, and 128 plus the signal number after a signal. A damaged file may still show, and of a film only the first picture is tried. For names starting with a dash, including `-h` and `-`, put `./` first. Otherwise you may get help or read from a pipe.
 
-The program opens the file that you name and the terminal, and nothing else: no network, no settings, no cache. The `ffmpeg` that it starts gets this one file and no terminal. Playlists, lists of parts and SVG are refused, since they could show you other files. That is no cage: a stranger's film meets the whole of `ffmpeg`, with your rights. Your own settings for `ffmpeg`, such as `FFREPORT`, still count.
+The program opens the file that you name and the terminal, and nothing else: no network, no settings, no cache. The `ffmpeg` that it starts gets this one file and no terminal. Playlists, lists of parts and SVG are refused, since they could show you other files. This does not isolate `ffmpeg`. It runs with your permissions. Your own settings for `ffmpeg`, such as `FFREPORT`, still count.
 
 The program contains code of others. `--licenses` prints its notices, and `--version` what to name in a bug report.
 
@@ -131,14 +133,14 @@ The program contains code of others. `--licenses` prints its notices, and `--ver
 - On one Linux builder, `--print --size 120x40` for a 48 megapixel RGB PNG took 1.03 seconds and 327 MiB.
 - The regular Linux download needs x86-64-v3, available on most processors from Intel since 2013 and AMD since 2015.
 - The Rattle compiler can check proofs. Separate checks prove that `keys`, `photo`, `shell`, `y4m` and four `Room` methods return without panic. [raisedot](https://github.com/BackendCat/raisedot) has proofs for drawing. The viewer as a whole has no proof verdict.
-- GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse numbers, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
-- PNG: not interlaced, and check sums are not looked at. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
+- GLB: triangles, strips and fans, with the colours and the PNG or JPEG images of their materials. Colours of single corners (`COLOR_0`) are left out. No animation, no sparse accessors, no compression such as Draco, and no file that requires an extension. Transparent parts are shown solid. OBJ: one colour, since material files are not read.
+- PNG: not interlaced, and checksums are ignored. JPEG: 8 bits, grey or colour, but no CMYK. At most 65,535 pixels on each side. GIF, WebP and AVIF go through `ffmpeg` as films, so you can't come closer.
 - Films: no sound and no subtitles. By name, a film is scaled down to 800 pixels on its longer side, and one in HD that does not say which colours it has may be a shade off. A name that ends with `.obj`, `.stl` or `.glb` is always a model. From a pipe, it has to be 4:2:0 or 4:4:4 in 8 bits, which `-pix_fmt yuv420p` makes of any other. A frame that comes late is dropped. 1920 by 1080 keeps its 25 frames a second in 120 by 40 cells. Pixels that are not square are shown as squares.
 - A house of 27,000 faces with images is drawn 29 times a second in 110 by 34 cells (Core Ultra 9 285H). That sends 0.5 MB a second, too much for a slow SSH connection.
-- A file and the view of it may take **1 GB of memory** together, which is a photo of about 75 megapixels. More is refused with a message. What `ffmpeg` takes is not counted: 180 MB for 1080p, 520 MB for 4K.
+- The program budgets **1 GB of memory** for a file and its view together, about a 75 megapixel photo. This is not a hard limit. In a large window, `lines` can use another 1 GB. What `ffmpeg` takes is not counted: 180 MB for 1080p, 520 MB for 4K.
 - A model that takes over a second to draw is shown as far as it got, and the title says so. With `--print` it is drawn whole, however long that takes: `timeout` helps.
 - In names, characters that are not one column wide are spelled by their numbers, such as `\u{6e56}`.
-- Every way out gives a working terminal back and ends `ffmpeg`: the keys, an error, a closed window, and the signals to end. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
+- Quitting with the keys, an error, a closed window, SIGINT or SIGTERM restores the terminal and stops `ffmpeg`. After `kill -9`, use the command `reset`; `ffmpeg` then ends when it writes the next picture, so one that hangs stays. Ctrl+Z does nothing, and after `kill -STOP` the terminal is not set up anew.
 
 **[All promises](docs/guarantees.md)**, what holds each, and what we do not promise.
 
