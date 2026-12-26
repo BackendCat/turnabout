@@ -106,7 +106,7 @@ check actual pictures and playback.
 - **Pixels that are not square.** Films with such ones come out too narrow or too wide.
 - **Colours of single corners (`COLOR_0`), animated models, Draco, sound, subtitles, repeated GIFs.** Use [ratshade](https://github.com/ay27/ratshade) or [mpv](https://mpv.io).
 - **Little work while a model turns.** It takes about half a processor and up to 1.5 MB a second. Space stops it.
-- **Terminals of 256 colours or without any, and `NO_COLOR`.** Every look has 24-bit colours, also in a file.
+- **256-colour terminals and `NO_COLOR`.** `--plain` writes ASCII without colour. Other modes use 24-bit colour even in files.
 - **Everything after `kill -9` or `kill -STOP`.** Use `reset`.
 
 ## Rebuilding a release
