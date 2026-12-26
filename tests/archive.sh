@@ -29,15 +29,19 @@ env -i HOME="$work/home" PATH=/usr/bin:/bin LC_ALL=C bash -euo pipefail <<'CHECK
 ./turnabout --licenses | cmp - LICENSES-OF-OTHERS.txt
 ./turnabout --print --as ascii --size 24x8 samples/rocket.glb > rocket.txt
 test -s rocket.txt
-./turnabout --print --as ascii --size 24x8 | sed -E 's/\x1b\[[0-9;]*m//g; s/ +$//' > actual
+./turnabout --print --as ascii --size 36x12 | sed -E 's/\x1b\[[0-9;]*m//g; s/ +$//' > actual
 diff -u - actual <<'EXPECTED'
-          .
-      .+++===-.
-     :+.  *: ..:
-     :.  -*.:-.==
-       :++::.  *+
-       ==.---:==
-       -.==
+
+            .=+++=-:
+          +#*=-::::-=:
+        -*-:.  #+: ...::
+        +::   -*=   -:.=-
+        -.:   **- -=-. **.
+         ..::%*: -..   %#.
+           -%=.=+=:   +%=
+           *-. -+:--===:
+          :-.:**-
+            ...
 
 EXPECTED
 CHECK
