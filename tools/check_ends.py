@@ -8,6 +8,7 @@ there is a tmux.
 import fcntl
 import os
 import pty
+import random
 import shutil
 import select
 import signal
@@ -87,6 +88,44 @@ def check_large():
             finally:
                 run.stop()
     print("a million faces are shown in part, and each way out works within a second")
+
+
+class Blind:
+    """Takes everything and only answers, for a window so large that ours would take seconds to follow."""
+
+    def __init__(self):
+        self.text = b""
+        self.is_asked_for_attributes = False
+
+    def feed(self, data):
+        self.text += data
+        self.is_asked_for_attributes = b"\x1b[c" in data
+        return data[-2:]
+
+
+def check_many_lines():
+    """Long, thin faces give tens of millions of short lines in a large window."""
+    chance = random.Random(1)
+    places = []
+    for _ in range(200_000):
+        y, end = chance.uniform(-1, 1), chance.uniform(-0.2, 0.2)
+        places += [(-1, y, 0), (1, y + end, 0), (1, y + end * 1e-3, 1e-4)]
+    write_glb("thin.glb", places, list(range(len(places))), kind="I")
+    for moment in [0.3, 0.9, 1.5, 2.1]:
+        run = Run([PROGRAM, "--as", "lines", "thin.glb"], (900, 300))
+        run.terminal = Blind()
+        try:
+            end = time.time() + 20
+            while b"leave" not in run.terminal.text:
+                check(time.time() < end, "many lines are not shown within 20 s")
+                run.watch(0.05)
+            run.press(b"++++++")
+            run.watch(moment)
+            os.write(run.host, b"q")
+            check(ended(run, 1) == 0, f"many lines: q does not end it within a second, {moment} s after a key")
+        finally:
+            run.stop()
+    print("many lines in a large window don't hold up the way out")
 
 
 def check_traces():
@@ -204,7 +243,9 @@ def check_answers():
         ("lake.jpg", b"q", [(0, YES + ATTRIBUTES)]),
         ("lake.jpg", b"q", [(0.1, YES), (0.02, ATTRIBUTES)]),
         ("lake.jpg", b"\x03", [(0.1, YES[:5]), (0.03, YES[5:] + ATTRIBUTES)]),
+        ("lake.jpg", b"q", [(0.1, YES + ATTRIBUTES), (0.02, ATTRIBUTES)]),
         ("donut.glb", ATTRIBUTES + drag + b"q" + drag * 20, []),
+        ("donut.glb", ATTRIBUTES + drag + b"q", [(0.06, drag), (0.06, drag + ATTRIBUTES)]),
     ]:
         left = left_at_prompt(name, (90, 30), keys, answers)
         check(not left, f"after {keys!r} and then {answers} the shell gets {left}")
@@ -245,6 +286,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         os.chdir(folder)
         check_large()
+        check_many_lines()
         check_traces()
         check_deaf_terminal()
         check_quiet()

@@ -42,7 +42,7 @@ const ATTRIBUTES_QUESTION: &str = "\x1b[c";
 /// How long the last text may take. A terminal that has stopped reading gets no more time than this.
 const PATIENCE: Duration = Duration::from_millis(400);
 
-/// How long an answer may take that is still missing at the end.
+/// How long the last answers may take.
 const LAST_ANSWER: Duration = Duration::from_millis(200);
 
 /// `struct termios` of the kernel: four words of flags, a byte, and then the control characters.
@@ -279,18 +279,18 @@ fn restore(terminal: u32, before: Settings, traces: Traces) {
         }
         text.push_str(MOUSE_OFF);
         text.push_str(Screen::LEAVE);
+        // The moves of the mouse that are on their way come before the answer.
+        text.push_str(ATTRIBUTES_QUESTION);
         deliver(terminal, text.as_bytes());
-        if traces.is_asked {
-            hear_out(terminal);
-        }
+        hear_out(terminal, if traces.is_asked { 2 } else { 1 });
         let _ = linux::ioctl_ficlone(terminal, TCFLSH, TCIFLUSH);
     }
     let mut before = before;
     let _ = linux::ioctl_tcgets(terminal, TCSETS, &mut before);
 }
 
-/// Reads until the terminal has answered, or the shell would get the answer as if it was typed.
-fn hear_out(terminal: u32) {
+/// Reads until the terminal has given so many answers, or the shell would get what comes before them as if it was typed.
+fn hear_out(terminal: u32, mut missing: u32) {
     let end = Instant::now() + LAST_ANSWER;
     let mut bytes = Vec::new();
     loop {
@@ -305,10 +305,13 @@ fn hear_out(terminal: u32) {
         }
         bytes.extend_from_slice(&chunk[..count as usize]);
         while let Some((event, used)) = first_event(&bytes) {
+            bytes.drain(..used);
             if event == Event::Attributes {
+                missing -= 1;
+            }
+            if missing == 0 {
                 return;
             }
-            bytes.drain(..used);
         }
     }
 }
