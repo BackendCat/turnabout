@@ -32,6 +32,7 @@ jobs:
         with:
           name: release
           path: .scratch/release/
+          include-hidden-files: true
           overwrite: true
           if-no-files-found: error
       - id: record
