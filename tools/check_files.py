@@ -68,10 +68,14 @@ def quarters(at, width, height):
 
 
 def check_copies():
-    """The page about the copied code has a sum for each file of it, and the right one."""
+    """Check every copied file against the original list and the changes made for the proofs."""
     folder = os.path.join(ROOT, "third_party")
     with open(os.path.join(folder, "README.md")) as page:
         told = {name: digest for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)", page.read(), re.MULTILINE)}
+    with open(os.path.join(folder, "ratshade-changes.sha256")) as changes:
+        for line in changes:
+            digest, name = line.split()
+            told[name] = digest
     found = {}
     for place, _, names in os.walk(os.path.join(folder, "ratshade")):
         for name in names:
@@ -80,7 +84,7 @@ def check_copies():
                 with open(path, "rb") as file:
                     found[os.path.relpath(path, folder)] = hashlib.sha256(file.read()).hexdigest()
     wrong = sorted(name for name in told.keys() | found.keys() if told.get(name) != found.get(name))
-    check(found and not wrong, f"third_party/README.md has another sum for {wrong}")
+    check(found and not wrong, f"the ratshade inventory disagrees for {wrong}")
     print(f"the sums of {len(found)} copied files are right")
 
 
