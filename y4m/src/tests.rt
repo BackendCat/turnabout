@@ -157,3 +157,14 @@ fn plane_extents_at_the_limits() {
     f.width = 0;
     assert_eq!(f.frame_bytes(), 0);
 }
+
+#[test]
+#[partial]
+fn a_manually_empty_format_cannot_finish_a_frame_without_input() {
+    let valid = format(b"YUV4MPEG2 W1 H1\n").unwrap().unwrap().0;
+    for empty in [Format { width: 0, ..valid }, Format { height: 0, ..valid }] {
+        let mut reader = Frames::new(empty);
+        assert_eq!(reader.take(b"FRAME\n"), Ok((6, false)));
+        assert_eq!(reader.take(b"A"), Err(Broken));
+    }
+}

@@ -67,6 +67,10 @@ impl Frames {
         }
 
         let size = self.format.frame_bytes();
+        // A caller can construct Format without reading a header.
+        if size == 0 {
+            return Err(Broken);
+        }
         // No more than is counted for it: a list that grows by itself may take twice as much.
         self.coming.reserve_exact(size.saturating_sub(self.coming.len()));
         let used = size.saturating_sub(self.coming.len()).min(bytes.len());
