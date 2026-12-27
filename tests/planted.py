@@ -23,7 +23,7 @@ STAGE = "turnabout/src/stage.rs"
 CASES = [
     (MAIN, "printed(&frame.text())", "printed(&frame.render())", "data.strip()"),
     (MAIN, "128 + signal.number()", "127 + signal.number()", "p.wait(timeout=3)"),
-    (MAIN, "turnabout 0.3.4 Unproved", "turnabout 0.3.4 Verified", 'run("--version")'),
+    (MAIN, "turnabout 0.3.5 Unproved", "turnabout 0.3.5 Verified", 'run("--version")'),
     (NATIVE, "OUTPUT.load(SeqCst) < 0", "false", "closed.returncode"),
     (NATIVE, "w.ws_row, w.ws_col", "w.ws_col, w.ws_row", "hashes == expected"),
     (NATIVE, "raw.c_lflag &= !keys", "raw.c_lflag &= !(keys & !c::ECHO)", "raw[3]"),

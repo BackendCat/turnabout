@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5 - Unreleased
+
+The guide clarifies terminal requirements, display options and installation.
+
 ## 0.3.4 - 2026-12-26
 
 0.3.3 has no downloads: its build for Mac and ARM failed.
