@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+if not __debug__:
+    raise SystemExit("requires Python assertions")
+
 program = Path(sys.argv[1]).resolve()
 samples = Path(__file__).resolve().parents[1] / "samples"
 

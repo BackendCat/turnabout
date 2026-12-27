@@ -115,6 +115,8 @@ def check(run, look):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("requires Python assertions")
     for look in range(4):
         run = Run(sys.argv[1:], (90, 30))
         try:

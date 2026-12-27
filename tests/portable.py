@@ -201,6 +201,8 @@ def compare(program, answers, record, measure=True):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("requires Python assertions")
     stage, path, mode = sys.argv[1:]
     assert mode in ("record", "compare")
     compare(Path(stage).resolve() / "turnabout", Path(path), mode == "record")
