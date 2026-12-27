@@ -1,6 +1,7 @@
 """One text frame agrees with the existing coloured ASCII drawing."""
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,17 @@ with tempfile.TemporaryDirectory() as folder:
         shown = run("--plain", model)
         model.write_bytes(b"\xef\xbb\xbf" + text)
         assert run("--plain", model) == shown, end
+    marked = Path(folder, "indented.stl")
+    marked.write_bytes(b"\xef\xbb\xbf  " + triangle["stl"])
+    assert run("--plain", marked) == run("--plain", Path(folder, "model.stl"))
+
+    # A binary header may start just like marked text.
+    binary = Path(folder, "binary.stl")
+    face = struct.pack("<I12fH", 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
+    binary.write_bytes(b" " * 80 + face)
+    shown = run("--plain", binary)
+    binary.write_bytes(b"\xef\xbb\xbfsolid ".ljust(80, b" ") + face)
+    assert run("--plain", binary) == shown
 for args in [("--as", "dots", "--plain"), ("--plain", "--as", "pixels")]:
     assert not run(*args, status=1)
 print("built-in, PNG, JPEG, GLB, Y4M, marked text models and conflicting looks passed")

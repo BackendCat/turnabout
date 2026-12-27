@@ -62,12 +62,17 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
     }
     read(&mut file, &mut bytes, usize::MAX, room)?;
 
-    let unmarked = bytes.strip_prefix(BOM).unwrap_or(&bytes);
-    // A binary STL file starts with any 80 bytes, and its length says that it is binary.
-    let stl = if unmarked.starts_with(b"solid") { unmarked } else { &bytes };
     let parsed = match extension.as_str() {
-        "obj" => parse_obj(unmarked, room),
-        "stl" => parse_stl(stl, room),
+        "obj" => parse_obj(bytes.strip_prefix(BOM).unwrap_or(&bytes), room),
+        "stl" => {
+            // ASCII ignores spaces. A binary header can start with the same mark and must keep all 80 bytes.
+            if bytes.starts_with(BOM) {
+                for i in 0..BOM.len() {
+                    bytes[i] = b' ';
+                }
+            }
+            parse_stl(&bytes, room)
+        }
         "glb" => parse_glb(&bytes, room),
         _ => return photo(&bytes, room).map(Opened::Photo),
     };
