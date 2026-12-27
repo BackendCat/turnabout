@@ -29,9 +29,16 @@ fn notes(file: &[u8]) -> Option<&[u8]> {
         if *rest.get(0)? != 0xff {
             return None;
         }
+        // Fill bytes before a marker do not count as parts.
+        for _ in 0..rest.len() {
+            if *rest.get(1)? != 0xff {
+                break;
+            }
+            rest = after(rest, 1)?;
+        }
         let kind = *rest.get(1)?;
-        let length = number(rest, 2, false)? as usize;
-        let part = after(rest, 4)?;
+        let end = (number(rest, 2, false)? as usize).saturating_add(2);
+        let part = rest.get(4..end)?;
         if kind == 0xe1 && part.starts_with(b"Exif\0\0") {
             return after(part, 6);
         }
@@ -39,7 +46,7 @@ fn notes(file: &[u8]) -> Option<&[u8]> {
         if kind == 0xda {
             return None;
         }
-        rest = after(rest, length.saturating_add(2))?;
+        rest = after(rest, end)?;
     }
     None
 }

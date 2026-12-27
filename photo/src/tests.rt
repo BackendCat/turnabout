@@ -33,6 +33,29 @@ fn a_jpeg_says_how_the_camera_was_held() {
 
 #[test]
 #[partial]
+fn fill_before_the_marker_does_not_hide_the_turn() {
+    let file = jpeg_with(6);
+    let mut filled = Vec::from(b"\xff\xd8");
+    filled.resize(72, 0xff);
+    filled.extend_from_slice(&file[2..]);
+    assert!(Turn::of_jpeg(&filled) == Turn::from_exif(6));
+}
+
+#[test]
+#[partial]
+fn a_comment_cannot_supply_the_missing_directory() {
+    let mut file = jpeg_with(6);
+    file[5] = 16;
+    file[19] = 12;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&file[..20]);
+    bytes.extend_from_slice(b"\xff\xfe\x00\x14");
+    bytes.extend_from_slice(&file[20..]);
+    assert!(Turn::of_jpeg(&bytes) == Turn::NONE);
+}
+
+#[test]
+#[partial]
 fn a_jpeg_that_stops_anywhere_means_no_turn_or_the_right_one() {
     let file = jpeg_with(8);
     for length in 0..file.len() {
