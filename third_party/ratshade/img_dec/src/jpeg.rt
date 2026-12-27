@@ -830,6 +830,8 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
     let mut mcus_y: usize = 0;
     let mut comps: Vec<Component> = Vec::new();
     let mut coeffs: Vec<i16> = Vec::new();
+    let mut temporary: usize = 0;
+    let mut out_bytes: usize = 0;
     let mut saw_scan = false;
     let mut is_jfif = false;
     let mut adobe_transform: Option<u8> = None;
@@ -1078,7 +1080,9 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
                 i += 1;
             }
             // In one piece, since the system is asked about each piece by itself.
-            room.take(total_coeffs * COEFFICIENT_BYTES + width * height * 4)?;
+            temporary = total_coeffs.checked_mul(COEFFICIENT_BYTES).ok_or(DecodeError::CorruptData)?;
+            out_bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or(DecodeError::CorruptData)?;
+            room.take(temporary.checked_add(out_bytes).ok_or(DecodeError::CorruptData)?)?;
             coeffs.reserve(total_coeffs);
             coeffs.resize(total_coeffs, 0);
             saw_sof = true;
@@ -1248,14 +1252,6 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
         return Err(DecodeError::CorruptData);
     }
 
-    let pixel_count = match width.checked_mul(height) {
-        Some(v) => v,
-        None => return Err(DecodeError::CorruptData),
-    };
-    let out_bytes = match pixel_count.checked_mul(4) {
-        Some(v) => v,
-        None => return Err(DecodeError::CorruptData),
-    };
     let mut pixels: Vec<u8> = Vec::with_capacity(out_bytes);
     // JFIF knows only YCbCr. Without it Adobe's mark counts, and without that the names of the components, as in libjpeg.
     let is_rgb = !is_jfif
@@ -1320,7 +1316,7 @@ pub fn decode_jpeg(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
         y += 1;
     }
 
-    room.give(coeffs.len() * COEFFICIENT_BYTES);
+    room.give(temporary);
     Ok(Image {
         width,
         height,
