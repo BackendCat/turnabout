@@ -268,6 +268,8 @@ impl<'a> Film<'a> {
         if next.come > 0 {
             self.length = self.length.or(next.report.seconds);
             self.seconds = next.start;
+            // An earlier jump can fail while this one is already wanted.
+            self.missed = None;
             self.stream = Some(next);
         } else if let Some(end) = next.end {
             self.missed = Some(next.start);

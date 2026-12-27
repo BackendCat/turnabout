@@ -263,6 +263,39 @@ def check_bad_jumps():
     print("a jump that fails or hangs does no harm")
 
 
+def check_retry():
+    # Hold the first jump until the next one to the same place is queued.
+    # Only the successful retry reports a duration.
+    path = script(f"""
+case "$*" in
+  *' -ss 10'*)
+    if [ ! -f first ]; then
+      touch first
+      while [ ! -f retry ]; do sleep 0.02; done
+      touch failed
+      exit 9
+    fi
+    echo '[info]   Duration: 00:00:40.00, start: 0' >&2 ;;
+esac
+{GREY}
+""")
+    run = started("film.mp4", path)
+    try:
+        wait_for(run, lambda: "over" in title(run))
+        os.write(run.host, RIGHT)
+        wait_for(run, lambda: os.path.exists("first"))
+        os.write(run.host, RIGHT + LEFT + b"m")
+        wait_for(run, lambda: "m dots" in title(run))
+        open("retry", "w").close()
+        wait_for(run, lambda: "0:10 of 0:40" in title(run) and "over" in title(run))
+        check(os.path.exists("failed"), "the first jump did not finish in time")
+        check("failed" not in title(run), f"a successful retry still says it failed: {title(run)}")
+        leave(run)
+    finally:
+        run.stop()
+        os.close(run.host)
+
+
 def check_breaks():
     for text, words in [
         (f"{GREY}; exit 0", "over"),
@@ -416,6 +449,7 @@ if __name__ == "__main__":
         check_jumps()
         check_bad_jumps()
         check_breaks()
+        check_retry()
         check_ends()
         check_closed_window()
         check_clock()
