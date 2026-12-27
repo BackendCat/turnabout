@@ -4,6 +4,7 @@
 # It needs Java. The pictures here are from PlantUML 1.2026.10 and the DejaVu Sans fonts 2.37, whose sizes the layout uses.
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/../docs/architecture/diagrams"
 : "${PLANTUML_JAR:?name the PlantUML jar in PLANTUML_JAR}" "${FONTS:?name the folder of DejaVuSans.ttf in FONTS}"
 # Java reads options from these, and one that scales the screen would scale the text.

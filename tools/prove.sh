@@ -1,6 +1,7 @@
 #!/bin/bash
 # Prove a clean source snapshot. No host output link or toolchain required.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "$0")/.."
 [[ $# == 0 ]] || { echo "usage: tools/prove.sh" >&2; exit 2; }
 exec docker run --rm -v "$PWD:/source:ro" ghcr.io/backendcat/rattle-prebuilt:3237c1496-warm \
