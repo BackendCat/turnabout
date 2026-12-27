@@ -252,6 +252,24 @@ def left_at_prompt(name, size, keys, answers):
     return text.split(b"READY")[-1].decode().strip(), text.count(b"\x1b[c")
 
 
+def check_late_graphics():
+    run = Run([PROGRAM, os.path.join(SAMPLES, "lake.jpg")], (90, 30))
+    try:
+        wait_for(run, "m blocks", 5)
+        run.press(b"m" + YES)
+        wait_for(run, "m dots", 2)
+        check(not run.terminal.images, "a late answer replaced dots")
+        run.press(b"mmm")
+        wait_for(run, "m pixels", 2)
+        check(run.terminal.images, "the answer did not enable pixels")
+        run.press(b"m" + YES)
+        wait_for(run, "m blocks", 2)
+        check(run.leave() == 0, "leaving after a late answer failed")
+    finally:
+        run.stop()
+        os.close(run.host)
+
+
 def check_answers():
     drag = b"\x1b[<0;10;10M\x1b[<32;11;10M"
     for name, keys, answers in [
@@ -311,5 +329,6 @@ if __name__ == "__main__":
         check_deaf_terminal()
         check_quiet()
         check_small_windows()
+        check_late_graphics()
         check_answers()
         check_tmux()

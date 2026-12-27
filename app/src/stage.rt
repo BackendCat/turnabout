@@ -355,6 +355,8 @@ impl<'a, S: Scene> Stage<'a, S> {
     }
 
     fn change_look(&mut self, look: Look) {
+        // Only the first reply may choose a look, and only before a manual choice.
+        self.prefers_pixels = false;
         self.look = look;
         self.is_stale = true;
     }
