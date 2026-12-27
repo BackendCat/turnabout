@@ -35,6 +35,19 @@ for args, data in [([], b""), ([samples / "lake.png"], b""), ([samples / "lake.j
 triangle = {"obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
             "stl": b"solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n"}
 with tempfile.TemporaryDirectory() as folder:
+    # Escaping an ASCII letter in a JSON key keeps every part of the model.
+    rocket = samples / "rocket.glb"
+    data = rocket.read_bytes()
+    length, = struct.unpack_from("<I", data, 12)
+    text = data[20:20 + length]
+    assert b'"mesh"' in text
+    escaped = text.replace(b'"mesh"', br'"\u006Desh"').replace(b'"POSITION"', br'"P\u004fSITION"')
+    escaped += b" " * (-len(escaped) % 4)
+    total = len(data) + len(escaped) - length
+    model = Path(folder, "escaped.glb")
+    model.write_bytes(data[:8] + struct.pack("<II", total, len(escaped)) + b"JSON" + escaped + data[20 + length:])
+    assert run("--plain", model) == run("--plain", rocket)
+
     # An unused position must not shrink the visible triangle.
     small = Path(folder, "small.obj")
     side = 2**-100

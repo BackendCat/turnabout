@@ -47,6 +47,47 @@ const EXPONENT: u32 = 0x7f80_0000;
 /// How many bytes say whether a file is a photo.
 const START: usize = 8;
 
+/// The GLB reader compares JSON strings as bytes. Spell escaped letters and
+/// digits in field names and values such as POSITION or VEC3 the same way.
+/// Move the spare bytes outside the string so all chunk offsets stay fixed.
+fn spell_names(bytes: &mut [u8]) {
+    if bytes.len() < 20 || &bytes[16..20] != b"JSON" {
+        return;
+    }
+    let length = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let Some(text) = bytes[20..].get_mut(..length) else { return };
+    let mut read = 0;
+    let mut write = 0;
+    let mut quoted = false;
+    while read < text.len() {
+        let byte = text[read];
+        if quoted && byte == b'\\' && read + 1 < text.len() {
+            // Leave other escapes intact, including a literal backslash.
+            if text.len() - read >= 6 && &text[read + 1..read + 4] == b"u00"
+                && let Some(high) = (text[read + 4] as char).to_digit(16)
+                && let Some(low) = (text[read + 5] as char).to_digit(16)
+            {
+                let letter = (high * 16 + low) as u8;
+                if letter.is_ascii_alphanumeric() || letter == b'_' {
+                    text[write] = letter;
+                    write += 1;
+                    read += 6;
+                    continue;
+                }
+            }
+            text[write] = byte;
+            write += 1;
+            read += 1;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        }
+        text[write] = text[read];
+        write += 1;
+        read += 1;
+    }
+    text[write..].fill(b' ');
+}
+
 /// The error is what is wrong with the file, without its name.
 pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
     let extension = path.extension().map_or(String::new(), |end| end.to_string_lossy().to_ascii_lowercase());
@@ -73,7 +114,10 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
             }
             parse_stl(&bytes, room)
         }
-        "glb" => parse_glb(&bytes, room),
+        "glb" => {
+            spell_names(&mut bytes);
+            parse_glb(&bytes, room)
+        }
         _ => return photo(&bytes, room).map(Opened::Photo),
     };
 
