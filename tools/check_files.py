@@ -72,9 +72,9 @@ def check_copies():
     folder = os.path.join(ROOT, "third_party")
     with open(os.path.join(folder, "README.md")) as page:
         told = {name: digest for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)", page.read(), re.MULTILINE)}
-    with open(os.path.join(folder, "ratshade-changes.sha256")) as changes:
-        for line in changes:
-            digest, name = line.split()
+    with open(os.path.join(ROOT, "docs", "ratshade.md")) as changes:
+        for previous, digest, name in re.findall(r"^(\S+)  ([0-9a-f]{64})  (\S+)$", changes.read(), re.MULTILINE):
+            check(told.get(name, "-") == previous, f"the earlier sum of {name} has changed")
             told[name] = digest
     found = {}
     for place, _, names in os.walk(os.path.join(folder, "ratshade")):

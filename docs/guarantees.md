@@ -91,7 +91,7 @@ check actual pictures and playback.
 
 - **ffmpeg.** It reads the file with your rights. A fault in it is a fault here, so keep it up to date.
 - **raisedot** for what the terminal shows, and that the terminal draws Braille, blocks and Latin letters in one column.
-- **The readers of ratshade.** The copied GLB, OBJ, STL, JPEG and PNG readers lack their proofs. Building their standalone proof targets fails. The application links them unchecked.
+- **The readers of ratshade.** The [mesh check](ratshade.md) relies on the image reader. PNG and JPEG can exceed the size in their contract, so the full check fails. The application links the readers unchecked.
 - **Rattle's compiler and musl.** The program needs a processor with x86-64-v3.
 - **GitHub** for the program that you download. The sum beside it shows only that it arrived whole. The signature says which source and which workflow of this repository made it, and nothing about proofs.
 

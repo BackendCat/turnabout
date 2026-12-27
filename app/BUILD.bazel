@@ -7,8 +7,8 @@ rattle_binary(
     cc_deps = [],
     const_eval = True,
     o3 = True,
-    # The standard library's contract refuses the call that turns off a terminal's line editing. The readers in
-    # third_party came without their proofs, and `child` calls C. Every other crate below builds with proofs too.
+    # The standard library's contract refuses the call that turns off a terminal's line editing. The PNG and JPEG
+    # readers can exceed the dimensions in their contract, and `child` calls C.
     proved = False,
     deps = [
         "//child",
