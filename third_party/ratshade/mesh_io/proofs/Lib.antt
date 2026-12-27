@@ -3,6 +3,93 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from Rattle.mesh_io.crate.needs use
+    glb-push_prim_tri_checked-returns-clause-valid_out-goal,
+    obj-parse_obj-loop-k-preserved-goal,
+    stl-push_stl_tri_checked-returns-clause-valid_out-goal
+from Rattle.mesh_io.specs use all_valid_tris, valid_triangle
+from Rattle.mesh_io.types use types-Triangle
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, lengths
 from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, append-nil, append_assoc)
+pub valid_tris-mono :
+  (n1 n2 : ℕ) (tris : List types-Triangle) →
+  n1 ≤ n2 → all_valid_tris n1 tris → all_valid_tris n2 tris
+valid_tris-mono n1 n2 tris hle h i t hget =
+  let hv : valid_triangle n1 t = h i t hget in
+  (omega, omega, omega)
+
+pub valid_tris-push :
+  (n : ℕ) (tris : List types-Triangle) (tri : types-Triangle) →
+  all_valid_tris n tris →
+  valid_triangle n tri →
+  all_valid_tris n (tris ++ [ tri ])
+valid_tris-push n tris tri htris htri i t hget =
+  let hlen : length (tris ++ [ tri ]) ≡ length tris + 1 = grind (lengths) in
+  let cases : (i < length tris) ⊎ (i ≡ length tris) ⊎ (length tris < i) = omega in
+  elim cases [
+    inl lt ↦
+      let old_eq : get_elem? tris i ≡ Some t = sym (at_front tris [ tri ] i lt) ∙ hget in
+      htris i t old_eq
+    | inr rest ↦ elim rest [
+        inl eq ↦
+          let t_eq : Some tri ≡ Some t = sym (at_back tris [ tri ] i 0 omega) ∙ hget in
+          grind (t_eq, htri)
+        | inr gt ↦ grind (gt, hlen, hget, get_elem?-eq-none)
+      ]
+  ]
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, append-nil, append_assoc, valid_tris-mono, valid_tris-push)
+
+pub glb-push_prim_tri_checked-returns-clause-valid_out {𝓁} : glb-push_prim_tri_checked-returns-clause-valid_out-goal {𝓁}
+glb-push_prim_tri_checked-returns-clause-valid_out known i t hget =
+  elim known.after-if-i0-vlen.branch [
+    inl way ↦
+      let hget2 : get_elem? (known.args.triangles.old ++ [ record { i0 = known.args.i0; i1 = known.args.i1; i2 = known.args.i2; uv0 = known.args.uv0; uv1 = known.args.uv1; uv2 = known.args.uv2; material_id = known.args.material_id } ]) i ≡ Some t =
+        grind (way.push.ensures.value, hget) in
+      valid_tris-push known.args.vlen known.args.triangles.old
+        (record { i0 = known.args.i0; i1 = known.args.i1; i2 = known.args.i2; uv0 = known.args.uv0; uv1 = known.args.uv1; uv2 = known.args.uv2; material_id = known.args.material_id })
+        known.requires.valid_in
+        (way.if-i0-vlen.is, way.if-i1-vlen.is, way.if-i2-vlen.is)
+        i t hget2
+    | inr way ↦
+      known.requires.valid_in i t (grind (way.end-triangles, hget))
+  ]
+
+pub stl-push_stl_tri_checked-returns-clause-valid_out {𝓁} : stl-push_stl_tri_checked-returns-clause-valid_out-goal {𝓁}
+stl-push_stl_tri_checked-returns-clause-valid_out known i t hget =
+  elim known.after-if-i0-vlen.branch [
+    inl way ↦
+      let hget2 : get_elem? (known.args.triangles.old ++ [ record { i0 = known.args.i0; i1 = known.args.i1; i2 = known.args.i2; uv0 = known.args.uv0; uv1 = known.args.uv1; uv2 = known.args.uv2; material_id = known.args.material_id } ]) i ≡ Some t =
+        grind (way.push.ensures.value, hget) in
+      valid_tris-push known.args.vlen known.args.triangles.old
+        (record { i0 = known.args.i0; i1 = known.args.i1; i2 = known.args.i2; uv0 = known.args.uv0; uv1 = known.args.uv1; uv2 = known.args.uv2; material_id = known.args.material_id })
+        known.requires.valid_in
+        (way.if-i0-vlen.is, way.if-i1-vlen.is, way.if-i2-vlen.is)
+        i t hget2
+    | inr way ↦
+      known.requires.valid_in i t (grind (way.end-triangles, hget))
+  ]
+
+pub obj-parse_obj-loop-k-preserved {𝓁} : obj-parse_obj-loop-k-preserved-goal {𝓁}
+obj-parse_obj-loop-k-preserved known =
+  ( omega
+  , λ i t hget.
+      let hget2 : get_elem? (known.loop-k.triangles ++ [ record { i0 = known.element-value.value.pos; i1 = known.element-value-2.value.pos; i2 = known.element-value-3.value.pos; uv0 = known.element-value.value.uv; uv1 = known.element-value-2.value.uv; uv2 = known.element-value-3.value.uv; material_id = 0 } ]) i ≡ Some t =
+        grind (known.push-then-pos-len.ensures.value, hget) in
+      valid_tris-push (length known.loop-bytes.positions) known.loop-k.triangles
+        (record { i0 = known.element-value.value.pos; i1 = known.element-value-2.value.pos; i2 = known.element-value-3.value.pos; uv0 = known.element-value.value.uv; uv1 = known.element-value-2.value.uv; uv2 = known.element-value-3.value.uv; material_id = 0 })
+        known.loop-k.invariant.1
+        ( grind (known.if-pos-len.is, known.len-then-eq_bytes-5.ensures.value)
+        , grind (known.if-pos-len-then-pos-len.is, known.len-then-pos-len.ensures.value)
+        , grind (known.if-pos-len-then-pos-len-2.is, known.len-then-pos-len-2.ensures.value)
+        )
+        i t hget2
+  )
