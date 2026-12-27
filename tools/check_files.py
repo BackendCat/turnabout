@@ -119,16 +119,20 @@ def with_plain_names(jpeg):
     return jpeg
 
 
-def png_of_16_bits(image):
-    """Three colours of two bytes each, which Pillow does not write."""
+def png_bytes(width, height, depth, colour_type, rows):
     def part(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
+    head = struct.pack(">IIBBBBB", width, height, depth, colour_type, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+
+
+def png_of_16_bits(image):
+    """Three colours of two bytes each, which Pillow does not write."""
     width, height = image.size
     rows = b"".join(b"\0" + b"".join(bytes([value, 0]) for x in range(width) for value in image.getpixel((x, y)))
                     for y in range(height))
-    head = struct.pack(">IIBBBBB", width, height, 16, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+    return png_bytes(width, height, 16, 2, rows)
 
 
 def check_photos():
@@ -184,6 +188,70 @@ def check_photos():
     print("each kind of PNG and JPEG has the colours and the side up that Pillow gives it")
 
 
+def textured_square(name, data, mime, count=1):
+    """A square with one embedded image, shared by all its materials."""
+    square = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
+    image = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+    places = struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1)
+    # Four vertices and six u16 indices precede the texture coordinates.
+    write_glb(name, square, [0, 1, 2, 0, 2, 3], kind="H", primitive={"material": 0},
+              attributes={"TEXCOORD_0": 2}, extra=places + data,
+              more={"materials": [image] * count, "textures": [{"source": 0}],
+                    "images": [{"bufferView": 3, "mimeType": mime}],
+                    "accessors": [{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"}],
+                    "bufferViews": [{"buffer": 0, "byteOffset": 60, "byteLength": len(places)},
+                                    {"buffer": 0, "byteOffset": 92, "byteLength": len(data)}]})
+
+
+def grey_jpeg(width, height):
+    """A grey baseline JPEG, including sizes beyond the encoder limit of libjpeg."""
+    # One-bit codes for zero DC difference and end of block. Fill the last byte with ones.
+    bits = 2 * ((width + 7) // 8) * ((height + 7) // 8)
+    scan = bytes(bits // 8) + (bytes([(1 << (-bits % 8)) - 1]) if bits % 8 else b"")
+    quant = bytes.fromhex("ffd8 ffdb 0043 00") + bytes([1]) * 64
+    frame = bytes.fromhex("ffc0 000b 08") + struct.pack(">HH", height, width) + bytes.fromhex("01 01 11 00")
+    codes = bytes.fromhex("ffc4 0026 00 01") + bytes(16) + bytes.fromhex("10 01") + bytes(16)
+    return quant + frame + codes + bytes.fromhex("ffda 0008 01 01 00 00 3f 00") + scan + bytes.fromhex("ffd9")
+
+
+def check_image_limits():
+    """The same side and memory limits apply to a photo and to an image in a GLB."""
+    def check_both(kind, data, error=None):
+        name = "strip." + kind
+        with open(name, "wb") as file:
+            file.write(data)
+        textured_square("strip.glb", data, "image/" + kind)
+        for path in (name, "strip.glb"):
+            answer = printed(path)
+            if error is None:
+                check(answer.returncode == 0 and answer.stdout, f"{path} was refused: {answer.stderr}")
+            else:
+                check(answer.returncode == 1 and not answer.stdout and error in answer.stderr,
+                      f"{path} should give {error}, got status {answer.returncode} and {answer.stderr}")
+
+    def png(width, height):
+        # One filter byte and one bit per pixel in each row.
+        return png_bytes(width, height, 1, 0, bytes(height * (1 + (width + 7) // 8)))
+
+    for side in (16385, 65535):
+        check_both("png", png(side, 1))
+        check_both("png", png(1, side))
+        check_both("jpeg", grey_jpeg(1, side))
+        check_both("jpeg", grey_jpeg(side, 1))
+
+    for width, height in [(65536, 1), (1, 65536)]:
+        error = f"too large: {width} x {height} pixels, and the limit is 65535 on each side".encode()
+        data = png(width, height)
+        check_both("png", data, error)
+        # A complete IHDR suffices. Waiting for the compressed data would give a different error.
+        check_both("png", data[:33], error)
+
+    # The RGBA buffer fits by itself. With the temporary storage each reader needs over 1 GB.
+    check_both("png", png(65535, 3700), b"too large: the memory estimate")
+    check_both("jpeg", grey_jpeg(65535, 2200), b"too large: the memory estimate")
+    print("photos and GLB images share the side limit and the memory budget")
+
+
 def check_models():
     square = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
     write_glb("square.glb", square, [0, 1, 2, 0, 2, 3])
@@ -227,16 +295,8 @@ def check_models():
     # One embedded image can have many separate copies in the model.
     png = io.BytesIO()
     Image.new("RGB", (512, 512), "white").save(png, format="PNG")
-    places = struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1)
-    # Four vertices and six u16 indices precede the texture coordinates.
     for count in (1, 1350):
-        write_glb("shared.glb", square, [0, 1, 2, 0, 2, 3], kind="H", primitive={"material": 0},
-                  attributes={"TEXCOORD_0": 2}, extra=places + png.getvalue(),
-                  more={"materials": [image] * count, "textures": [{"source": 0}],
-                        "images": [{"bufferView": 3, "mimeType": "image/png"}],
-                        "accessors": [{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"}],
-                        "bufferViews": [{"buffer": 0, "byteOffset": 60, "byteLength": len(places)},
-                                        {"buffer": 0, "byteOffset": 92, "byteLength": len(png.getvalue())}]})
+        textured_square("shared.glb", png.getvalue(), "image/png", count)
         answer = printed("shared.glb")
         if count == 1:
             check(answer.returncode == 0 and answer.stdout, "one texture was refused")
@@ -363,6 +423,7 @@ if __name__ == "__main__":
         check_copies()
         os.chdir(folder)
         check_photos()
+        check_image_limits()
         check_models()
         check_cells()
         check_output()
