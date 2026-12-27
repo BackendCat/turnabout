@@ -20,7 +20,7 @@ import termios
 import time
 
 from capture import ATTRIBUTES, Terminal
-from check_redraw import SECOND_SCREEN, Run
+from check_redraw import SECOND_SCREEN, Run, seen
 from glb import write_glb
 
 PROGRAM = os.path.abspath(sys.argv[1])
@@ -191,6 +191,16 @@ def check_quiet():
         try:
             wait_for(run, "leave", 5)
             run.press(b" ")
+            if name == "donut.glb":
+                def view():
+                    return [seen(cell) for row in run.terminal.cells[:-1] for cell in row]
+
+                run.press(b"r")
+                start = view()
+                run.press(b"\x1b[<0;10;10M\x1b[<32;23;10M\x1b[<0;23;10m")
+                check(view() != start, "dragging did not turn the model")
+                run.press(b"r")
+                check(view() == start, "the stopped model is still moving after reset")
             run.watch(0.5)
 
             def ticks():

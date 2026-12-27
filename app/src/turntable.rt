@@ -103,7 +103,10 @@ impl Scene for Turntable {
                 self.is_turning = !self.is_turning;
                 self.push = 0.0;
             }
-            Event::Key(b'r') => self.camera = Camera::START,
+            Event::Key(b'r') => {
+                self.camera = Camera::START;
+                self.push = 0.0;
+            }
             Event::Key(b'+') | Event::Key(b'=') | Event::WheelUp => self.zoom(1.1),
             Event::Key(b'-') | Event::WheelDown => self.zoom(1.0 / 1.1),
             Event::Left => self.nudge(-NUDGE, 0.0),
