@@ -142,13 +142,16 @@ impl Child {
             return;
         };
         let mut status = 0;
-        unsafe {
+        let waited = unsafe {
             kill(-id, SIGKILL);
-            while waitpid(id, &mut status, 0) < 0
-                && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-            {}
-        }
-        self.has_failed = status != 0;
+            loop {
+                let result = waitpid(id, &mut status, 0);
+                if result >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    break result;
+                }
+            }
+        };
+        self.has_failed = waited != id || status != 0;
     }
 }
 

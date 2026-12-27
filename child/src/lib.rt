@@ -137,8 +137,9 @@ impl Child {
         };
         let mut about = [0; 16];
         if unsafe { waitid(P_PID, id, &mut about, LOOK) } != 0 {
-            // It is no child of this program any more.
+            // No status was obtained. The number may already have been reused.
             self.id = None;
+            self.has_failed = true;
         } else if about[0] != 0 {
             self.end();
         }
@@ -156,11 +157,11 @@ impl Child {
             return;
         };
         let mut status = 0;
-        unsafe {
+        let waited = unsafe {
             kill(-id, SIGKILL);
-            waitpid(id, &mut status, 0);
-        }
-        self.has_failed = status != 0;
+            waitpid(id, &mut status, 0)
+        };
+        self.has_failed = waited != id || status != 0;
     }
 }
 
