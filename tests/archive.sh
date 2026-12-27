@@ -6,6 +6,27 @@ name=turnabout-$1-linux-x86_64
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 
+# A program may print its version and still fail before it exits.
+(
+  file() { echo static; }
+  export -f file
+  cat > "$work/failing" <<'FAIL'
+#!/bin/sh
+if [ "$1" = --version ]; then
+  printf 'turnabout %s\n' "$TEST_VERSION"
+  exit 17
+fi
+cat app/src/licenses.txt
+FAIL
+  chmod +x "$work/failing"
+  status=0
+  TEST_VERSION=$1 tools/release.sh "$1" "$work/failing" || status=$?
+  if [[ $status != 17 ]]; then
+    echo "expected status 17 from the version check, got $status" >&2
+    exit 1
+  fi
+)
+
 tools/release.sh "$@"
 mv .scratch/release "$work/first"
 (umask 077; TAR_OPTIONS=--format=posix GZIP=-1 POSIXLY_CORRECT=1 tools/release.sh "$@")
@@ -27,6 +48,7 @@ folder=$work/empty/$name
 cmp README.md "$folder/README.md"
 cmp LICENSE "$folder/LICENSE"
 cmp samples/donut.glb "$folder/samples/donut.glb"
+cmp samples/rocket.glb "$folder/samples/rocket.glb"
 git ls-files -z docs | while IFS= read -r -d '' file; do cmp "$file" "$folder/$file"; done
 for project in bumpalo crossbeam fdlibm flume rustix; do
   grep -qF "third_party/$project/" "$folder/LICENSES-OF-OTHERS.txt"

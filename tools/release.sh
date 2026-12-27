@@ -12,15 +12,18 @@ version=$1
   exit 1
 }
 program=$2
-if [[ -n $(git status --porcelain) ]]; then
+state=$(git status --porcelain)
+if [[ -n $state ]]; then
   echo "there are changes without a commit, so nobody could make the same release" >&2
   exit 1
 fi
-if [[ $(file -bL "$program") != *static* ]]; then
+kind=$(file -bL "$program")
+if [[ $kind != *static* ]]; then
   echo "$program needs libraries of the system" >&2
   exit 1
 fi
-if [[ $("$program" --version) != "turnabout $version" ]]; then
+actual=$("$program" --version)
+if [[ $actual != "turnabout $version" ]]; then
   echo "$program is another version than $version" >&2
   exit 1
 fi
