@@ -120,10 +120,10 @@ fn colours_follow_the_size_and_the_range() {
 #[test]
 #[partial]
 fn the_right_and_bottom_edges_survive_reduction() {
-    for (header, chroma) in [(b"YUV4MPEG2 W3 H3 C444\n", 18), (b"YUV4MPEG2 W3 H3 C420\n", 8)] {
+    for (header, length) in [(b"YUV4MPEG2 W3 H3 C444\n", 6 + 9 + 18), (b"YUV4MPEG2 W3 H3 C420\n", 6 + 9 + 8)] {
         let mut frames = frames(header);
         let mut bytes = Vec::from(b"FRAME\n\x10\x10\xeb\x10\x10\xeb\xeb\xeb\x10");
-        bytes.resize(bytes.len() + chroma, 128);
+        bytes.resize(length, 128);
         assert_eq!(fed(&mut frames, &bytes, 1), Ok(1));
         let picture = frames.picture(2);
         assert_eq!((picture.width(), picture.height()), (2, 2));
