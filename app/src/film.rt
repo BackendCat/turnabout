@@ -311,20 +311,26 @@ impl Scene for Film<'_> {
 
     fn title(&self) -> (&str, String) {
         let format = self.frames().format();
-        let mut end = String::from(match self.shown().end {
-            Some(Ok(())) => ", over",
-            Some(Err(_)) => ", broken off",
-            None => "",
-        });
-        if let Some(second) = self.missed {
-            end.push_str(&format!(", {} failed", clock(second)));
-        }
         let more = match (&self.file, self.length) {
-            (None, _) => format!("{end}  {} x {}", format.width, format.height),
-            (Some(_), Some(length)) => format!(" of {}{end}", clock(length)),
-            (Some(_), None) => end,
+            (None, _) => format!("  {} x {}", format.width, format.height),
+            (Some(_), Some(length)) => format!(" of {}", clock(length)),
+            (Some(_), None) => String::new(),
         };
         (&self.name, format!("{}{more}", clock(self.place())))
+    }
+
+    fn notice(&self) -> Option<String> {
+        let end = match self.shown().end {
+            Some(Ok(())) => "over",
+            Some(Err(_)) => "broken off",
+            None => "",
+        };
+        match self.missed {
+            Some(second) if end.is_empty() => Some(format!("{} failed", clock(second))),
+            Some(second) => Some(format!("{end}, {} failed", clock(second))),
+            None if end.is_empty() => None,
+            None => Some(String::from(end)),
+        }
     }
 
     fn hints(&self) -> &'static [(&'static str, &'static str)] {

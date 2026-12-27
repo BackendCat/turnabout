@@ -71,8 +71,8 @@ impl Scene for Turntable {
         (&self.name, format!("{} faces", self.model.faces().len()))
     }
 
-    fn warning(&self) -> Option<&'static str> {
-        if self.is_partial { Some("too much to draw") } else { None }
+    fn notice(&self) -> Option<String> {
+        if self.is_partial { Some(String::from("too much to draw")) } else { None }
     }
 
     fn hints(&self) -> &'static [(&'static str, &'static str)] {

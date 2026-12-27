@@ -213,7 +213,7 @@ def check_jumps():
         wait_for(run, lambda: f"{second} of 0:40" in title(run) and shows(run, COLOURS[colour]))
     helpers = children(run)
     run.press(b" ")
-    wait_for(run, lambda: "of 0:40, over" in title(run))
+    wait_for(run, lambda: "of 0:40" in title(run) and "over" in title(run))
     wait_for(run, lambda: not children(run))
     check(helpers and all(map(is_gone, helpers)), "an ffmpeg stays after the end")
     run.press(b"r")
@@ -265,13 +265,15 @@ def check_bad_jumps():
 
 def check_breaks():
     for text, words in [
-        (f"{GREY}; exit 0", ", over"),
-        (f"{GREY}; printf 'FRAME\\nabc'; exit 0", ", broken off"),
-        (f"{GREY}; exit 9", ", broken off"),
-        (f"{GREY}; exec sleep 1000 >&-", ", over"),
+        (f"{GREY}; exit 0", "over"),
+        (f"{GREY}; printf 'FRAME\\nabc'; exit 0", "broken off"),
+        (f"{GREY}; exit 9", "broken off"),
+        (f"{GREY}; exec sleep 1000 >&-", "over"),
     ]:
         run = started("film.mp4", script(text))
         wait_for(run, lambda: words in title(run))
+        run.resize((32, 12))
+        wait_for(run, lambda: words in title(run) and "q leave" in title(run))
         check(not children(run), f"a child stays after {text!r}")
         leave(run)
     print("the end is told from a break")
@@ -385,7 +387,7 @@ def check_launchers():
     run = Run([sys.executable, "-c", code, PROGRAM, "film.mp4"], (90, 30))
     os.environ["PATH"] = before
     # An ignored signal would hide how it ended.
-    wait_for(run, lambda: ", broken off" in title(run))
+    wait_for(run, lambda: "broken off" in title(run))
     with open("files") as file:
         check("7" not in file.read().split(), "ffmpeg gets a file that was open before")
     leave(run)

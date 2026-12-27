@@ -21,8 +21,8 @@ pub trait Scene {
     /// The file's name, and what there is to say of it.
     fn title(&self) -> (&str, String);
 
-    /// What is wrong with what is seen.
-    fn warning(&self) -> Option<&'static str> {
+    /// A change or warning that matters more than the file name.
+    fn notice(&self) -> Option<String> {
         None
     }
 
@@ -309,10 +309,10 @@ impl<'a, S: Scene> Stage<'a, S> {
             column += 1;
         };
         add(&[("q", KEY), ("leave", PLAIN)]);
-        add(&[(name, NAME)]);
-        if let Some(warning) = self.scene.warning() {
-            add(&[(warning, PLAIN)]);
+        if let Some(notice) = self.scene.notice() {
+            add(&[(&notice, PLAIN)]);
         }
+        add(&[(name, NAME)]);
         for (key, effect) in self.scene.hints() {
             add(&[(key, KEY), (effect, PLAIN)]);
         }
