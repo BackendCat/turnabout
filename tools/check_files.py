@@ -261,7 +261,7 @@ def check_cells():
         film.write(b"YUV4MPEG2 W400 H400 F25:1 C420jpeg\nFRAME\n" + b"\xeb" * 160_000 + b"\x80" * 80_000)
     # The model is seen from the side, so its shape is the one in the first cells.
     shapes = {"square.png": 1, "square.y4m": 1}
-    for cell in [(10, 20), (10, 12), (10, 30), (8, 18), (0, 0)]:
+    for cell in [(10, 20), (10, 12), (10, 30), (8, 18), (10, 80), (0, 0)]:
         for name, look in [("square.png", "blocks"), ("square.glb", "lines"), ("square.y4m", "blocks")]:
             run = Run(["/bin/sh", "-c", f'exec "$0" --as {look} {"- <" if name.endswith("y4m") else ""} {name}', PROGRAM], (80, 41), cell)
             try:
