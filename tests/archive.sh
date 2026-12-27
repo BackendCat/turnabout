@@ -1,7 +1,6 @@
 #!/bin/bash
 # Same arguments as tools/release.sh. Leave the checked files for upload.
 set -euo pipefail
-unset CDPATH
 cd "$(dirname "$0")/.."
 name=turnabout-$1-linux-x86_64
 work=$(mktemp -d)
