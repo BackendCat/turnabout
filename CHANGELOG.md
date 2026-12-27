@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.5 - Unreleased
+## 0.3.5 - 2026-12-27
 
 The guide clarifies terminal requirements, display options and installation.
 
