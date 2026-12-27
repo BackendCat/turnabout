@@ -23,6 +23,8 @@ film = b"YUV4MPEG2 W16 H16 F25:1 C420jpeg\nFRAME\n" + bytes([235]) * 256 + bytes
 for args, data in [([], b""), ([samples / "lake.png"], b""), ([samples / "lake.jpg"], b""),
                    ([samples / "rocket.glb"], b""), (["-"], film)]:
     plain = run("--plain", *args, data=data)
+    if not args:
+        assert list(map(len, plain.splitlines())) == [40] * 20
     coloured = run("--print", "--as", "ascii", *args, data=data)
     assert b"\x1b[" in coloured
     assert plain == re.sub(rb"\x1b\[[0-9;]*m", b"", coloured)
@@ -37,6 +39,7 @@ with tempfile.TemporaryDirectory() as folder:
         model = Path(folder, "model." + end)
         model.write_bytes(text)
         shown = run("--plain", model)
+        assert shown.strip() and shown.endswith(b"\n"), end
         model.write_bytes(b"\xef\xbb\xbf" + text)
         assert run("--plain", model) == shown, end
     marked = Path(folder, "indented.stl")
@@ -48,6 +51,7 @@ with tempfile.TemporaryDirectory() as folder:
     face = struct.pack("<I12fH", 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
     binary.write_bytes(b" " * 80 + face)
     shown = run("--plain", binary)
+    assert shown.strip() and shown.endswith(b"\n")
     binary.write_bytes(b"\xef\xbb\xbfsolid ".ljust(80, b" ") + face)
     assert run("--plain", binary) == shown
 for args in [("--as", "dots", "--plain"), ("--plain", "--as", "pixels")]:
