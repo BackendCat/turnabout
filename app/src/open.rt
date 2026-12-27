@@ -139,10 +139,15 @@ pub fn open(path: &Path, room: &Room) -> Result<Opened, String> {
             Ok(Opened::Model(model(&mesh, extension == "stl")))
         }
         Err(ParseError::EmptyInput) => Err(String::from("no faces in it")),
+        Err(ParseError::SideTooLong(w, h)) => Err(side_too_long(w, h)),
         Err(ParseError::TooLarge(error)) => Err(error.to_string()),
         Err(ParseError::UnsupportedFormat) => Err(unsupported(&extension.to_ascii_uppercase())),
         Err(_) => Err(broken(&extension.to_ascii_uppercase())),
     }
+}
+
+fn side_too_long(width: usize, height: usize) -> String {
+    format!("too large: {} x {} pixels, and the limit is {} on each side", width, height, u16::MAX)
 }
 
 fn unsupported(format: &str) -> String {
@@ -173,6 +178,7 @@ fn read(file: &mut File, bytes: &mut Vec<u8>, enough: usize, room: &Room) -> Res
 fn photo(bytes: &[u8], room: &Room) -> Result<Picture, String> {
     let format = if bytes.starts_with(PNG) { "PNG" } else { "JPEG" };
     let image = decode_image(bytes, room).map_err(|error| match error {
+        DecodeError::SideTooLong(w, h) => side_too_long(w, h),
         DecodeError::TooLarge(error) => error.to_string(),
         DecodeError::UnsupportedFormat => unsupported(format),
         DecodeError::InvalidFormat | DecodeError::CorruptData | DecodeError::TooMuchData => broken(format),
@@ -180,11 +186,9 @@ fn photo(bytes: &[u8], room: &Room) -> Result<Picture, String> {
     let pixels = image.width * image.height;
     let room_for = |bytes: usize| room.take_all(pixels, bytes).map_err(|error| error.to_string());
     room_for(PICTURE_BYTES)?;
-    let whole = sides(image.width, image.height)
-        .and_then(|(width, height)| Picture::from_rgba(width, height, &image.pixels, BEHIND));
-    let stored = whole.ok_or_else(|| {
-        format!("too large: {} x {} pixels, and the limit is {} on each side", image.width, image.height, u16::MAX)
-    })?;
+    // The decoder guarantees that both sides fit u16.
+    let stored = Picture::from_rgba(image.width as u16, image.height as u16, &image.pixels, BEHIND)
+        .ok_or_else(|| broken(format))?;
     drop(image);
     room.give(pixels * IMAGE_BYTES);
 

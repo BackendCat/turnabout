@@ -58,7 +58,7 @@ From outside come [raisedot](https://github.com/BackendCat/raisedot), which draw
 - **One way back.** `Session` restores input settings and turns off the mouse on exit. A panic calls the same function. Restoring the old screen needs an alternate screen (mode 1049). Use `--print` otherwise.
 - **Buffered output.** The viewer opens the terminal separately and draws the next frame when the last one has gone. On exit it discards unsent output and waits up to 400 ms to send reset codes and up to 200 ms for replies.
 - **Memory estimates.** The readers and the view share a budget in `room`. The GLB reader counts each extra copy of a decoded image before it makes one. Later, before making the smaller images for the materials, the viewer counts the rectangle each must fit into. The budget covers estimates for large buffers. It does not track every allocation or include the lines of a model or `ffmpeg`.
-- **Few proofs here.** The standard library's contract refuses the call that turns off line editing, so the program is built without proofs. The copied readers came without theirs, and no proof reaches the C library that `child` calls. `keys`, `photo`, `room`, `shell` and `y4m` build with proofs: they return and do not panic. What a terminal shows after an update is proved in raisedot.
+- **Few proofs here.** The standard library's contract refuses the call that turns off line editing, so the program is built without proofs. The [reader proofs](../ratshade.md) cover image sizes and triangle indices. No proof reaches the C library that `child` calls. `keys`, `photo`, `room`, `shell` and `y4m` build with proofs: they return and do not panic. What a terminal shows after an update is proved in raisedot.
 
 ## Checks
 

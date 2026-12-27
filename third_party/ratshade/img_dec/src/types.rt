@@ -17,6 +17,7 @@ pub enum DecodeError {
     CorruptData,
     /// More output than the size in the header allows.
     TooMuchData,
+    SideTooLong(usize, usize),
     TooLarge(TooLarge),
 }
 

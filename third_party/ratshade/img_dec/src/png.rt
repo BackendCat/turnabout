@@ -188,6 +188,9 @@ pub fn decode_png(bytes: &[u8], room: &Room) -> Result<Image, DecodeError>
             }
             width = read_u32_be(bytes, data_off)? as usize;
             height = read_u32_be(bytes, data_off + 4)? as usize;
+            if width > u16::MAX as usize || height > u16::MAX as usize {
+                return Err(DecodeError::SideTooLong(width, height));
+            }
             bit_depth = bytes[data_off + 8];
             color_type = bytes[data_off + 9];
             let compression = bytes[data_off + 10];

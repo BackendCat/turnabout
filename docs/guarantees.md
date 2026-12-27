@@ -1,7 +1,8 @@
 # What turnabout promises
 
-These rows cover the regular Linux build of version 0.3.5. Nothing in the [optional archives](portable.md) is proved. The program is built without proofs, so nearly everything here rests on tests. *Proof* is only said of the small crates `keys`, `photo`, `shell` and `y4m` and the four methods of `Room`, which
-AnTT checked to return and not to panic, and of raisedot, which draws. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
+These rows cover the regular Linux build of version 0.3.5. Nothing in the [optional archives](portable.md) is proved. The application is built without proofs, so most promises rest on tests.
+AnTT checked that `keys`, `photo`, `shell`, `y4m` and four methods of `Room` return without panic.
+Separate proofs cover the [file readers](ratshade.md) on success and drawing in raisedot. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
 `src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
 
 A program that refuses every file would keep most rows. So: the files in `samples/`, and films by ffmpeg, are shown.
@@ -10,7 +11,7 @@ A program that refuses every file would keep most rows. So: the files in `sample
 
 | Step | Check |
 |---|---|
-| Compressed bytes to pixels | Tested. Trust the decoders, ffmpeg, and the application that supplies their buffers. |
+| Compressed bytes to pixels | Proved in `img_dec` for PNG and JPEG on success. Each side is at most 65,535 pixels and the RGBA buffer has exactly four bytes per pixel. Trust the decoders for the colours, ffmpeg for films and the application for its use of the buffers. |
 | Film bytes to planes | Proved in `y4m`. The byte count returned by `Frames::take` fits the input. If the pending bytes fit a frame they still fit after the call. On completion the frame is exactly that size and consists of the old pending bytes plus the consumed prefix. Otherwise the last frame stays intact. `Planes::of` takes up to one luma plane, then up to one blue chroma plane and gives red the rest. Half sizes round up. `picture` has positive dimensions and calls `paint` with coordinates in bounds. |
 | Camera orientation to pixels | Proved in `photo`. `Turn::applied` gets the output dimensions and both ends of each pixel copy in bounds, for all 16-bit sizes. Allocation can still fail. The proof does not check the choice of mirror or rotation. |
 | Names and errors to text | Proved in raisedot for `one_column`. Proved in `shell` that `diagnostic` returns exactly the input bytes if and only if the text is UTF-8 without C0, DEL or C1 controls except LF. The final check includes the suggested command. |
@@ -91,7 +92,7 @@ check actual pictures and playback.
 
 - **ffmpeg.** It reads the file with your rights. A fault in it is a fault here, so keep it up to date.
 - **raisedot** for what the terminal shows, and that the terminal draws Braille, blocks and Latin letters in one column.
-- **The readers of ratshade.** The [mesh check](ratshade.md) relies on the image reader. PNG and JPEG can exceed the size in their contract, so the full check fails. The application links the readers unchecked.
+- **The readers of ratshade.** The [reader proofs](ratshade.md) cover image sizes and triangle indices. They do not check the choice of pixels or corners. The application links the readers unchecked.
 - **Rattle's compiler and musl.** The program needs a processor with x86-64-v3.
 - **GitHub** for the program that you download. The sum beside it shows only that it arrived whole. The signature says which source and which workflow of this repository made it, and nothing about proofs.
 

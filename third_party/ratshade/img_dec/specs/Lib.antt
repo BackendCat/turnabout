@@ -8,5 +8,5 @@ from RattleGenerated.Prelude use
 abbrev pub valid_image : types-Image → Type 0
 valid_image img =
   (length img.pixels ≡ img.width * img.height * 4)
-  × (img.width ≤ 16384)
-  × (img.height ≤ 16384)
+  × (img.width ≤ 65535)
+  × (img.height ≤ 65535)

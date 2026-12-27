@@ -138,6 +138,7 @@ pub enum ParseError {
     UnsupportedFormat,
     InvalidHeader,
     MalformedData,
+    SideTooLong(usize, usize),
     TooLarge(TooLarge),
 }
 

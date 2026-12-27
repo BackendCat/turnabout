@@ -549,6 +549,7 @@ fn decode_image_range(
                     let raw = &bin[off..(off + len)];
                     let img = match decode_image(raw, room) {
                         Ok(d) => d,
+                        Err(DecodeError::SideTooLong(w, h)) => return Err(ParseError::SideTooLong(w, h)),
                         Err(DecodeError::TooLarge(error)) => return Err(ParseError::TooLarge(error)),
                         Err(_) => return Err(ParseError::MalformedData),
                     };
