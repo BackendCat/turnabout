@@ -35,6 +35,15 @@ for args, data in [([], b""), ([samples / "lake.png"], b""), ([samples / "lake.j
 triangle = {"obj": b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
             "stl": b"solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n"}
 with tempfile.TemporaryDirectory() as folder:
+    # An unused position must not shrink the visible triangle.
+    small = Path(folder, "small.obj")
+    side = 2**-100
+    face = f"v 0 0 0\nv {side} 0 0\nv 0 {side} 0\nf 1 2 3\n"
+    small.write_text(face)
+    shown = run("--plain", small)
+    small.write_text(face + f"v {2**50} 0 0\n")
+    assert shown.strip() and run("--plain", small) == shown
+
     for end, text in triangle.items():
         model = Path(folder, "model." + end)
         model.write_bytes(text)

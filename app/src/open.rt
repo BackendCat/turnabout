@@ -169,7 +169,12 @@ fn model(mesh: &Mesh, is_z_up: bool) -> Model {
         if is_z_up { Point::new(place.x, place.z, place.y) } else { Point::new(place.x, place.y, -place.z) }
     };
     // The product of two sides of a very small model would be 0, and that of a very large one infinite.
-    let largest = mesh.positions.iter().map(|place| place.x.abs().max(place.y.abs()).max(place.z.abs())).fold(0.0, f32::max);
+    // Unused positions cannot set the scale of a face.
+    let largest = mesh.triangles.iter()
+        .flat_map(|face| [face.i0, face.i1, face.i2])
+        .map(|index| mesh.positions[index])
+        .map(|place| place.x.abs().max(place.y.abs()).max(place.z.abs()))
+        .fold(0.0, f32::max);
     // The power of two in it: to divide by that rounds nothing.
     let unit = if largest.is_normal() { f32::from_bits(largest.to_bits() & EXPONENT) } else { largest.max(f32::MIN_POSITIVE) };
     let faces = mesh.triangles.iter().map(|triangle| {
