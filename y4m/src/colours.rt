@@ -28,14 +28,14 @@ impl Weights {
 }
 
 impl Frames {
-    /// The last whole frame, made smaller by a whole number: each pixel is the mean of a square with this side. Before the
-    /// first frame its colour means nothing.
+    /// Each pixel averages a square of the last frame. Edge squares include only the part inside the frame.
+    /// Before the first frame its colour means nothing.
     pub fn picture(&self, side: u16) -> Picture
         ensures { (0 < result.width) × (0 < result.height) }
     {
         let format = self.format();
         let side = side.max(1);
-        let (width, height) = ((format.width / side).max(1), (format.height / side).max(1));
+        let (width, height) = (format.width.div_ceil(side).max(1), format.height.div_ceil(side).max(1));
         let planes = Planes::of(format, self.whole());
         let weights = Weights::of(format);
         let black = if format.is_full_range { 0 } else { 16 };

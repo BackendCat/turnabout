@@ -119,6 +119,22 @@ fn colours_follow_the_size_and_the_range() {
 
 #[test]
 #[partial]
+fn the_right_and_bottom_edges_survive_reduction() {
+    for (header, chroma) in [(b"YUV4MPEG2 W3 H3 C444\n", 18), (b"YUV4MPEG2 W3 H3 C420\n", 8)] {
+        let mut frames = frames(header);
+        let mut bytes = Vec::from(b"FRAME\n\x10\x10\xeb\x10\x10\xeb\xeb\xeb\x10");
+        bytes.resize(bytes.len() + chroma, 128);
+        assert_eq!(fed(&mut frames, &bytes, 1), Ok(1));
+        let picture = frames.picture(2);
+        assert_eq!((picture.width(), picture.height()), (2, 2));
+        let white = Rgb::new(255, 255, 255);
+        assert_eq!((picture.at(0, 0), picture.at(1, 0)), (Rgb::BLACK, white));
+        assert_eq!((picture.at(0, 1), picture.at(1, 1)), (white, Rgb::BLACK));
+    }
+}
+
+#[test]
+#[partial]
 fn a_smaller_picture_has_the_means() {
     let mut frames = frames(b"YUV4MPEG2 W4 H2 C444 XCOLORRANGE=FULL\n");
     let mut bytes = Vec::from(b"FRAME\n\x00\x64\xff\xff\x00\x64\xff\xff");
