@@ -3,6 +3,7 @@
 # Usage: tools/release.sh VERSION PROGRAM
 set -euo pipefail
 
+unset CDPATH
 cd "$(dirname "$0")/.."
 umask 022
 unset TAR_OPTIONS GZIP POSIXLY_CORRECT
