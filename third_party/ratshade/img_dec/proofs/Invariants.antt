@@ -164,17 +164,13 @@ png-unfilter_row = record {
 abbrev pub png-decode_png {𝓁} : png-decode_png-given {𝓁, _}
 png-decode_png = record {
   loop-s = λ now. now.s ≤ 8;
-  loop-pos = λ now. (now.pos ≤ length now.bytes.now) × (now.width ≤ 16384) × (now.height ≤ 16384);
+  loop-pos = λ now. now.pos ≤ length now.bytes.now;
   loop-y = λ now.
     (now.y ≤ now.height)
-    × (now.width ≤ 16384)
-    × (now.height ≤ 16384)
     × (length now.pixels ≡ now.y * now.width * 4);
   loop-x = λ now.
     (now.x ≤ now.width)
     × (now.y < now.height)
-    × (now.width ≤ 16384)
-    × (now.height ≤ 16384)
     × (length now.pixels ≡ (now.y * now.width + now.x) * 4);
   loop-cp = λ now. now.cp ≤ now.row_bytes;
 }
@@ -261,7 +257,7 @@ jpeg-decode_scan = record {
 
 abbrev pub jpeg-decode_jpeg {𝓁} : jpeg-decode_jpeg-given {𝓁, _}
 jpeg-decode_jpeg = record {
-  jpg_markers = λ now. (now.pos ≤ length now.bytes.now) × (now.width ≤ 16384) × (now.height ≤ 16384);
+  jpg_markers = λ now. now.pos ≤ length now.bytes.now;
   jpg_ff = λ now. (now.pos_start ≤ now.pos) × (now.pos ≤ length now.bytes.now);
   jpg_dqt = λ now. now.p ≤ now.seg_end;
   jpg_dqt_i = λ now. (now.i ≤ 64) × (now.p_after1 ≤ now.p) × (now.p ≤ now.seg_end);
@@ -279,13 +275,9 @@ jpeg-decode_jpeg = record {
   jpg_idct_px = λ now. now.px ≤ 8;
   jpg_y = λ now.
     (now.y ≤ now.height)
-    × (now.width ≤ 16384)
-    × (now.height ≤ 16384)
     × (length now.pixels ≡ now.y * now.width * 4);
   jpg_x = λ now.
     (now.x ≤ now.width)
     × (now.y < now.height)
-    × (now.width ≤ 16384)
-    × (now.height ≤ 16384)
     × (length now.pixels ≡ (now.y * now.width + now.x) * 4);
 }
