@@ -89,6 +89,9 @@ def check_photo(name, kind):
         wanted = ImageOps.exif_transpose(file)
         if wanted.mode.startswith("I;16"):
             wanted = wanted.point(lambda value: value / 256).convert("L")
+        if "A" in wanted.getbands() or "transparency" in wanted.info:
+            background = Image.new("RGBA", wanted.size, (24, 26, 32, 255))
+            wanted = Image.alpha_composite(background, wanted.convert("RGBA"))
         wanted = wanted.convert("RGB")
     pixels = shown(name)
     width, height = len(pixels[0]), len(pixels)
@@ -139,10 +142,19 @@ def check_photos():
         return file.getvalue()
 
     for name, mode in [("rgb", "RGB"), ("rgba", "RGBA"), ("grey", "L"), ("grey with alpha", "LA"), ("two colours", "1")]:
-        image.convert(mode, dither=Image.Dither.NONE).save("photo.png")
+        sample = image.convert(mode, dither=Image.Dither.NONE)
+        if "A" in sample.getbands():
+            alpha = sample.getchannel("A")
+            alpha.paste(0, (0, 0, 30, 20))
+            alpha.paste(128, (30, 0, 60, 20))
+            sample.putalpha(alpha)
+        sample.save("photo.png")
         check_photo("photo.png", f"PNG, {name}")
-    image.quantize(8).save("photo.png")
+    palette = image.quantize(8)
+    palette.save("photo.png")
     check_photo("photo.png", "PNG, palette")
+    palette.save("photo.png", transparency=palette.getpixel((0, 0)))
+    check_photo("photo.png", "PNG, palette with a clear colour")
     grey = image.convert("L")
     Image.frombytes("I;16", grey.size, b"".join(bytes([0, value]) for value in grey.tobytes())).save("photo.png")
     check_photo("photo.png", "PNG, grey in 16 bits")
