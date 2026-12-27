@@ -233,6 +233,10 @@ impl<'a, S: Scene> Stage<'a, S> {
                 }
                 Woken::ToLeave(signal) => return Ok(Some(signal)),
             }
+            // A key can restart a paused scene. The wait belonged to the pause.
+            if is_shown && self.scene.next_change().is_none() {
+                last = Instant::now();
+            }
             self.answer(&mut unread, &mut session);
         }
         Ok(None)

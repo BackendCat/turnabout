@@ -352,7 +352,9 @@ impl Scene for Film<'_> {
             return false;
         }
 
-        self.seconds += seconds as f64;
+        // Limit the jump before reading buffered frames. Afterwards the
+        // next frame can be seconds past the one that was on screen.
+        self.seconds = (self.seconds + seconds as f64).min(self.next_frame() + MOST_LATE);
         let due = ((self.seconds - self.shown().start) * self.frames_a_second()) as u64 + 1;
         let Some(stream) = &mut self.stream else {
             return false;
@@ -361,10 +363,7 @@ impl Scene for Film<'_> {
         while stream.come < due && stream.end.is_none() && Instant::now() < until {
             stream.read(until, self.room);
         }
-        let is_changed = stream.come > come || stream.end.is_some();
-        // If the other program is too slow, the clock waits for it, so that a jump starts from what is seen.
-        self.seconds = self.seconds.min(self.next_frame() + MOST_LATE);
-        is_changed
+        stream.come > come || stream.end.is_some()
     }
 
     fn next_change(&self) -> Option<Duration> {

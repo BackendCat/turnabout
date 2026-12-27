@@ -375,6 +375,34 @@ def check_closed_window():
     print("a closed window ends it and its ffmpeg")
 
 
+def check_waits():
+    """Waiting while stopped costs no frames. A slow refresh can cost at most a second."""
+    for paused, count in [(True, 8), (False, 19)]:
+        # Ten frames per second. The second colour starts at 0.8 or 1.9 seconds.
+        rest = "printf 'FRAME\\n%s' {}________"
+        path = script("\n".join([GREY] + [rest.format("d" * 16)] * (count - 1)
+                                + [rest.format("z" * 16)] * 30))
+        run = started("film.mp4", path)
+        try:
+            first = middle(run)
+            if paused:
+                run.press(b" ")
+                run.watch(0.45)
+                run.press(b" ")
+            else:
+                os.kill(run.child, signal.SIGSTOP)
+                try:
+                    time.sleep(2.2)
+                finally:
+                    os.kill(run.child, signal.SIGCONT)
+                run.watch(0.25)
+            check(middle(run) == first, f"skipped the first colour after {'pause' if paused else 'a slow refresh'}")
+            wait_for(run, lambda: middle(run) != first, 3)
+            leave(run)
+        finally:
+            run.stop()
+
+
 def check_clock():
     make("-f lavfi -i testsrc2=size=320x180:rate=30:duration=4", "steady.mp4")
     # Ten frames a second from the first second on.
@@ -452,5 +480,6 @@ if __name__ == "__main__":
         check_retry()
         check_ends()
         check_closed_window()
+        check_waits()
         check_clock()
         check_launchers()
