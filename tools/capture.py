@@ -37,6 +37,10 @@ BLOCKS = {
     "▀": [UL, UR], "▌": [UL, LL], "▘": [UL], "▝": [UR], "▖": [LL], "▗": [LR], "▚": [UL, LR],
     "▂": [(0, 3, 2, 4)], "▆": [(0, 1, 2, 4)],
 }
+BLOCK_PIXELS = {
+    symbol: {(x, y) for l, t, r, b in parts for x in range(l, r) for y in range(t, b)}
+    for symbol, parts in BLOCKS.items()
+}
 DOTS = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]
 
 

@@ -70,6 +70,10 @@ class Run:
             os.waitpid(self.child, 0)
 
 
+def title(run):
+    return "".join(cell[0] for cell in run.terminal.cells[-1])
+
+
 def seen(cell):
     symbol, ink, paper = cell
     return (symbol, None if symbol == " " else ink, paper)

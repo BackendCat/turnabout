@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageOps
 
-from capture import BLOCKS, Terminal
+from capture import BLOCK_PIXELS, Terminal
 from check_redraw import Run
 from glb import write_glb
 
@@ -56,7 +56,7 @@ def shown(name):
         for y in range(4):
             line = []
             for symbol, ink, paper in row:
-                covered = {(x, z) for l, t, r, b in BLOCKS.get(symbol, []) for x in range(l, r) for z in range(t, b)}
+                covered = BLOCK_PIXELS.get(symbol, ())
                 line += [ink if (x, y) in covered else paper for x in range(2)]
             rows.append(line)
     width = max(i + 1 for line in rows for i, pixel in enumerate(line) if pixel)

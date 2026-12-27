@@ -12,8 +12,8 @@ import tempfile
 import termios
 import time
 
-from capture import BLOCKS, Terminal
-from check_redraw import SECOND_SCREEN, Run
+from capture import BLOCK_PIXELS, Terminal
+from check_redraw import SECOND_SCREEN, Run, title
 
 PROGRAM = os.path.abspath(sys.argv[1])
 RIGHT, LEFT = b"\x1b[C", b"\x1b[D"
@@ -52,7 +52,7 @@ def script(text):
 def parts(cell):
     """The colours of a cell in halves across and quarters down."""
     symbol, ink, paper = cell
-    covered = {(x, y) for l, t, r, b in BLOCKS.get(symbol, []) for x in range(l, r) for y in range(t, b)}
+    covered = BLOCK_PIXELS.get(symbol, ())
     return [(ink if (x, y) in covered else paper) or (0, 0, 0) for x in range(2) for y in range(4)]
 
 
@@ -66,10 +66,6 @@ def printed_cells(text):
     terminal = Terminal(80, 40)
     terminal.feed(text.replace(b"\n", b"\r\n"))
     return [cell for row in terminal.cells for cell in row]
-
-
-def title(run):
-    return "".join(cell[0] for cell in run.terminal.cells[-1])
 
 
 def middle(run):

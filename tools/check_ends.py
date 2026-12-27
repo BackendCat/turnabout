@@ -20,7 +20,7 @@ import termios
 import time
 
 from capture import ATTRIBUTES, Terminal
-from check_redraw import SECOND_SCREEN, Run, seen
+from check_redraw import SECOND_SCREEN, Run, seen, title
 from glb import write_glb
 
 PROGRAM = os.path.abspath(sys.argv[1])
@@ -32,10 +32,6 @@ def check(is_so, message):
     """Unlike `assert`, also with `python -O`."""
     if not is_so:
         raise SystemExit(f"check_ends: {message}")
-
-
-def title(run):
-    return "".join(cell[0] for cell in run.terminal.cells[-1])
 
 
 def wait_for(run, words, seconds):
