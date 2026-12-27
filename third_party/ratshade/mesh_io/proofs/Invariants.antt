@@ -1,0 +1,120 @@
+-- Adapted from ay27/ratshade 457524a3 (MIT). See ../../LICENSE.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.mesh_io.specs use all_valid_tris
+from Rattle.mesh_io.crate.given use
+    glb-finish_gltf_mesh-given, obj-build_normals-given, obj-parse_obj-given,
+    obj-parse_obj_name_slice-given, obj-split_slashes-given,
+    stl-finish_stl_mesh-given, stl-parse_ascii_stl-given, stl-parse_binary_stl-given,
+    types-compute_smooth_normals-given, types-eq_bytes-given, types-intern_object_name-given,
+    types-next_line-given, types-next_token-given, types-trim_ascii_ws-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+abbrev pub opt_lt : ℕ → Option ℕ → Type 0
+opt_lt _ None = ⊤
+opt_lt bound (Some x) = x < bound
+
+abbrev pub opt_pair_ok : ℕ → Option ℕ → Option ℕ → Type 0
+opt_pair_ok _ _ None = ⊤
+opt_pair_ok _ None (Some _) = 0 < 0
+opt_pair_ok bound (Some s1) (Some s2) = (s1 < s2) × (s2 < bound)
+
+abbrev pub types-trim_ascii_ws {𝓁} : types-trim_ascii_ws-given {𝓁, _}
+types-trim_ascii_ws = record {
+  loop-start = λ now. now.start ≤ length now.bytes.now;
+  loop-start-measure = λ now. length now.bytes - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-end-measure = λ now. now.end - now.start;
+}
+
+abbrev pub types-next_line {𝓁} : types-next_line-given {𝓁, _}
+types-next_line = record {
+  loop-cur = λ now. (now.start ≤ now.cur) × (now.cur ≤ length now.bytes.now);
+  loop-cur-measure = λ now. length now.bytes - now.cur;
+}
+
+abbrev pub types-next_token {𝓁} : types-next_token-given {𝓁, _}
+types-next_token = record {
+  loop-cur = λ now. (now.pos.old ≤ now.cur) × (now.cur ≤ length now.line.now);
+  loop-cur-measure = λ now. length now.line - now.cur;
+  loop-cur-2 = λ now. (now.pos.old ≤ now.start) × (now.start < now.cur) × (now.cur ≤ length now.line.now);
+  loop-cur-2-measure = λ now. length now.line - now.cur;
+}
+
+abbrev pub types-eq_bytes {𝓁} : types-eq_bytes-given {𝓁, _}
+types-eq_bytes = record {
+  loop-i = λ now. now.i ≤ length now.a.now;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub types-intern_object_name {𝓁} : types-intern_object_name-given {𝓁, _}
+types-intern_object_name = record {
+  loop-i = λ now. now.i ≤ length now.names.old;
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub types-compute_smooth_normals {𝓁} : types-compute_smooth_normals-given {𝓁, _}
+types-compute_smooth_normals = record {
+  loop-i = λ now. (now.i ≤ now.vlen) × (length now.accum ≡ now.i);
+  loop-i-measure = λ now. now.vlen - now.i;
+  loop-t = λ now. (now.t ≤ length now.triangles.now) × (length now.accum ≡ now.vlen);
+  loop-t-measure = λ now. length now.triangles - now.t;
+  loop-j = λ now. (now.j ≤ now.vlen) × (length now.normals ≡ now.j);
+  loop-j-measure = λ now. now.vlen - now.j;
+}
+
+abbrev pub obj-split_slashes {𝓁} : obj-split_slashes-given {𝓁, _}
+obj-split_slashes = record {
+  loop-i = λ now. (now.i ≤ now.len) × opt_lt now.i now.first_slash × opt_pair_ok now.i now.first_slash now.second_slash;
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub obj-build_normals {𝓁} : obj-build_normals-given {𝓁, _}
+obj-build_normals = record {
+  loop-i = λ now. (now.i ≤ now.vlen) × (length now.accum ≡ now.i) × (length now.seen ≡ now.i);
+  loop-i-measure = λ now. now.vlen - now.i;
+  loop-r = λ now. (now.r ≤ length now.vn_refs.now) × (length now.accum ≡ now.vlen) × (length now.seen ≡ now.vlen);
+  loop-r-measure = λ now. length now.vn_refs - now.r;
+  loop-j = λ now. (now.j ≤ now.vlen) × (length now.out ≡ now.j);
+  loop-j-measure = λ now. now.vlen - now.j;
+}
+
+abbrev pub obj-parse_obj_name_slice {𝓁} : obj-parse_obj_name_slice-given {𝓁, _}
+obj-parse_obj_name_slice = record {
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.line.now);
+  loop-end-measure = λ now. length now.line - now.end;
+}
+
+abbrev pub obj-parse_obj {𝓁} : obj-parse_obj-given {𝓁, _}
+obj-parse_obj = record {
+  loop-bytes = λ now. (now.cursor ≤ length now.bytes.now) × all_valid_tris (length now.positions) now.triangles;
+  loop-line = λ now. now.lpos ≤ length now.line.now;
+  loop-c = λ now. now.c ≤ length now.corners;
+  loop-k = λ now. (now.k ≤ length now.corners) × all_valid_tris (length now.positions) now.triangles;
+}
+
+abbrev pub glb-finish_gltf_mesh {𝓁} : glb-finish_gltf_mesh-given {𝓁, _}
+glb-finish_gltf_mesh = record {
+  loop-ti = λ now. all_valid_tris now.vlen now.checked_tris;
+}
+
+abbrev pub stl-finish_stl_mesh {𝓁} : stl-finish_stl_mesh-given {𝓁, _}
+stl-finish_stl_mesh = record {
+  loop-ti = λ now. (now.ti ≤ length now.triangles) × all_valid_tris now.vlen now.checked_tris;
+  loop-ti-measure = λ now. length now.triangles - now.ti;
+}
+
+abbrev pub stl-parse_binary_stl {𝓁} : stl-parse_binary_stl-given {𝓁, _}
+stl-parse_binary_stl = record {
+  loop-ti = λ now. now.ti ≤ now.tri_count;
+}
+
+abbrev pub stl-parse_ascii_stl {𝓁} : stl-parse_ascii_stl-given {𝓁, _}
+stl-parse_ascii_stl = record {
+  loop-bytes = λ now. now.cursor ≤ length now.bytes.now;
+}

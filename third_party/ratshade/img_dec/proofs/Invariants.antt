@@ -1,0 +1,291 @@
+-- Adapted from ay27/ratshade 457524a3 (MIT). See ../../LICENSE.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.img_dec.crate.given use
+    inflate-adler32_bytes-given,
+    inflate-build_dynamic_tables-given,
+    inflate-build_fixed_tables-given,
+    inflate-crc32_ieee-given,
+    inflate-decode_huffman_block-given,
+    inflate-decompress_gzip-given,
+    inflate-impl-BitReader-a-ensure_bits-given,
+    inflate-impl-HuffTable-build-given,
+    inflate-impl-HuffTable-decode-given,
+    inflate-inflate_deflate_stream-given,
+    jpeg-decode_ac_first-given,
+    jpeg-decode_ac_refine-given,
+    jpeg-decode_baseline_block-given,
+    jpeg-decode_jpeg-given,
+    jpeg-decode_scan-given,
+    jpeg-idct_block-given,
+    jpeg-impl-EntropyReader-a-finish_scan-given,
+    jpeg-impl-EntropyReader-a-read_bits-given,
+    jpeg-impl-EntropyReader-a-reset_after_restart-given,
+    jpeg-impl-JpegHuff-decode-given,
+    png-decode_png-given,
+    png-unfilter_row-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+abbrev pub inflate-impl-BitReader-a-ensure_bits {𝓁} : inflate-impl-BitReader-a-ensure_bits-given {𝓁, _}
+inflate-impl-BitReader-a-ensure_bits = record {
+  ensure_loop = λ now.
+    (now.self.old.pos ≤ now.self.old.data_len)
+    × (now.self.old.data_len ≡ now.self-initial.old.data_len)
+    × ((now.self.old.data_len - now.self.old.pos) * 8 + now.self.old.bit_count
+        ≡ (now.self-initial.old.data_len - now.self-initial.old.pos) * 8 + now.self-initial.old.bit_count);
+  ensure_loop-measure = λ now. 64 - now.self.bit_count;
+}
+
+abbrev pub inflate-impl-HuffTable-build {𝓁} : inflate-impl-HuffTable-build-given {𝓁, _}
+inflate-impl-HuffTable-build = record {
+  count_lens = λ now. now.i ≤ length now.lengths.now;
+  count_lens-measure = λ now. length now.lengths - now.i;
+  check_tree = λ now. now.bits ≤ 16;
+  check_tree-measure = λ now. 16 - now.bits;
+  prefix_sum = λ now. now.bits ≤ 16;
+  prefix_sum-measure = λ now. 16 - now.bits;
+  fill_syms = λ now. now.i ≤ length now.lengths.now;
+  fill_syms-measure = λ now. length now.lengths - now.i;
+}
+
+abbrev pub inflate-impl-HuffTable-decode {𝓁} : inflate-impl-HuffTable-decode-given {𝓁, _}
+inflate-impl-HuffTable-decode = record {
+  huff_dec = λ now.
+    (now.len ≤ 16)
+    × (now.br.old.pos ≤ now.br.old.data_len)
+    × (now.br.old.data_len ≡ now.br-initial.old.data_len)
+    × ((now.br.old.data_len - now.br.old.pos) * 8 + now.br.old.bit_count
+        ≤ (now.br-initial.old.data_len - now.br-initial.old.pos) * 8 + now.br-initial.old.bit_count);
+  huff_dec-measure = λ now. 16 - now.len;
+}
+
+abbrev pub inflate-build_fixed_tables {𝓁} : inflate-build_fixed_tables-given {𝓁, _}
+inflate-build_fixed_tables = record {
+  fix1 = λ now. now.i ≤ 144;
+  fix1-measure = λ now. 144 - now.i;
+  fix2 = λ now. now.i ≤ 256;
+  fix2-measure = λ now. 256 - now.i;
+  fix3 = λ now. now.i ≤ 280;
+  fix3-measure = λ now. 280 - now.i;
+  fix4 = λ now. now.i ≤ 288;
+  fix4-measure = λ now. 288 - now.i;
+}
+
+abbrev pub inflate-build_dynamic_tables {𝓁} : inflate-build_dynamic_tables-given {𝓁, _}
+inflate-build_dynamic_tables = record {
+  read_cl = λ now.
+    (now.i ≤ now.hclen)
+    × (now.br.old.pos ≤ now.br.old.data_len)
+    × (now.br.old.data_len ≡ now.br-initial.old.data_len)
+    × ((now.br.old.data_len - now.br.old.pos) * 8 + now.br.old.bit_count
+        ≤ (now.br-initial.old.data_len - now.br-initial.old.pos) * 8 + now.br-initial.old.bit_count);
+  read_cl-measure = λ now. now.hclen - now.i;
+  read_all_lens = λ now.
+    (length now.all_lens ≤ now.total_lens)
+    × (now.br.old.pos ≤ now.br.old.data_len)
+    × (now.br.old.data_len ≡ now.br-initial.old.data_len)
+    × ((now.br.old.data_len - now.br.old.pos) * 8 + now.br.old.bit_count
+        ≤ (now.br-initial.old.data_len - now.br-initial.old.pos) * 8 + now.br-initial.old.bit_count);
+  read_all_lens-measure = λ now. now.total_lens - length now.all_lens;
+  rep16 = λ now. (now.r ≤ now.repeat) × (length now.all_lens ≡ length now.all_lens-initial + now.r);
+  rep16-measure = λ now. now.repeat - now.r;
+  rep17 = λ now. (now.r ≤ now.repeat) × (length now.all_lens ≡ length now.all_lens-initial + now.r);
+  rep17-measure = λ now. now.repeat - now.r;
+  rep18 = λ now. (now.r ≤ now.repeat) × (length now.all_lens ≡ length now.all_lens-initial + now.r);
+  rep18-measure = λ now. now.repeat - now.r;
+}
+
+abbrev pub inflate-decode_huffman_block {𝓁} : inflate-decode_huffman_block-given {𝓁, _}
+inflate-decode_huffman_block = record {
+  huff_blk = λ now.
+    (now.br.old.pos ≤ now.br.old.data_len)
+    × (now.br.old.data_len ≡ now.br-initial.old.data_len)
+    × ((now.br.old.data_len - now.br.old.pos) * 8 + now.br.old.bit_count
+        ≤ (now.br-initial.old.data_len - now.br-initial.old.pos) * 8 + now.br-initial.old.bit_count);
+  huff_blk-measure = λ now. (now.br.data_len - now.br.pos) * 8 + now.br.bit_count;
+  lz_copy = λ now. now.k ≤ now.copy_len;
+  lz_copy-measure = λ now. now.copy_len - now.k;
+}
+
+abbrev pub inflate-adler32_bytes {𝓁} : inflate-adler32_bytes-given {𝓁, _}
+inflate-adler32_bytes = record {
+  adler_loop = λ now. now.i ≤ length now.data.now;
+  adler_loop-measure = λ now. length now.data - now.i;
+}
+
+abbrev pub inflate-crc32_ieee {𝓁} : inflate-crc32_ieee-given {𝓁, _}
+inflate-crc32_ieee = record {
+  crc_bytes = λ now. now.i ≤ length now.bytes.now;
+  crc_bytes-measure = λ now. length now.bytes - now.i;
+  crc_bits = λ now. now.b ≤ 8;
+  crc_bits-measure = λ now. 8 - now.b;
+}
+
+abbrev pub inflate-inflate_deflate_stream {𝓁} : inflate-inflate_deflate_stream-given {𝓁, _}
+inflate-inflate_deflate_stream = record {
+  deflate_blocks = λ now. now.br.old.pos ≤ now.br.old.data_len;
+  deflate_blocks-measure = λ now. (now.br.data_len - now.br.pos) * 8 + now.br.bit_count;
+  stored_copy = λ now.
+    (now.k ≤ now.len)
+    × (now.br.old.pos ≤ now.br.old.data_len)
+    × (now.br.old.data_len ≡ now.br-initial.old.data_len)
+    × ((now.br.old.data_len - now.br.old.pos) * 8 + now.br.old.bit_count
+        ≤ (now.br-initial.old.data_len - now.br-initial.old.pos) * 8 + now.br-initial.old.bit_count);
+  stored_copy-measure = λ now. now.len - now.k;
+}
+
+abbrev pub inflate-decompress_gzip {𝓁} : inflate-decompress_gzip-given {𝓁, _}
+inflate-decompress_gzip = record {
+  gz_fname = λ now. now.pos ≤ length now.input.now;
+  gz_fname-measure = λ now. length now.input - now.pos;
+  gz_fcomment = λ now. now.pos ≤ length now.input.now;
+  gz_fcomment-measure = λ now. length now.input - now.pos;
+}
+
+abbrev pub png-unfilter_row {𝓁} : png-unfilter_row-given {𝓁, _}
+png-unfilter_row = record {
+  uf0 = λ now. now.i ≤ now.len;
+  uf0-measure = λ now. now.len - now.i;
+  uf1 = λ now. now.i ≤ now.len;
+  uf1-measure = λ now. now.len - now.i;
+  uf2 = λ now. now.i ≤ now.len;
+  uf2-measure = λ now. now.len - now.i;
+  uf3 = λ now. now.i ≤ now.len;
+  uf3-measure = λ now. now.len - now.i;
+  uf4 = λ now. now.i ≤ now.len;
+  uf4-measure = λ now. now.len - now.i;
+}
+
+abbrev pub png-decode_png {𝓁} : png-decode_png-given {𝓁, _}
+png-decode_png = record {
+  loop-s = λ now. now.s ≤ 8;
+  loop-pos = λ now. (now.pos ≤ length now.bytes.now) × (now.width ≤ 16384) × (now.height ≤ 16384);
+  loop-y = λ now.
+    (now.y ≤ now.height)
+    × (now.width ≤ 16384)
+    × (now.height ≤ 16384)
+    × (length now.pixels ≡ now.y * now.width * 4);
+  loop-x = λ now.
+    (now.x ≤ now.width)
+    × (now.y < now.height)
+    × (now.width ≤ 16384)
+    × (now.height ≤ 16384)
+    × (length now.pixels ≡ (now.y * now.width + now.x) * 4);
+  loop-cp = λ now. now.cp ≤ now.row_bytes;
+}
+
+abbrev pub jpeg-impl-JpegHuff-decode {𝓁} : jpeg-impl-JpegHuff-decode-given {𝓁, _}
+jpeg-impl-JpegHuff-decode = record {
+  jhuff_dec = λ now. now.len ≤ 17;
+  jhuff_dec-measure = λ now. 17 - now.len;
+}
+
+abbrev pub jpeg-impl-EntropyReader-a-read_bits {𝓁} : jpeg-impl-EntropyReader-a-read_bits-given {𝓁, _}
+jpeg-impl-EntropyReader-a-read_bits = record {
+  er_bits = λ now. now.i ≤ now.n;
+  er_bits-measure = λ now. now.n - now.i;
+}
+
+abbrev pub jpeg-impl-EntropyReader-a-reset_after_restart {𝓁} : jpeg-impl-EntropyReader-a-reset_after_restart-given {𝓁, _}
+jpeg-impl-EntropyReader-a-reset_after_restart = record {
+  er_rst = λ _. ⊤;
+  er_rst-measure = λ now. now.self.data_len - now.self.pos;
+}
+
+abbrev pub jpeg-impl-EntropyReader-a-finish_scan {𝓁} : jpeg-impl-EntropyReader-a-finish_scan-given {𝓁, _}
+jpeg-impl-EntropyReader-a-finish_scan = record {
+  er_fin = λ _. ⊤;
+  er_fin-measure = λ now. now.self.data_len - now.self.pos;
+}
+
+abbrev pub jpeg-decode_baseline_block {𝓁} : jpeg-decode_baseline_block-given {𝓁, _}
+jpeg-decode_baseline_block = record {
+  base_ac = λ _. ⊤;
+  base_ac-measure = λ now. 64 - now.k;
+}
+
+abbrev pub jpeg-decode_ac_first {𝓁} : jpeg-decode_ac_first-given {𝓁, _}
+jpeg-decode_ac_first = record {
+  ac_first = λ _. ⊤;
+  ac_first-measure = λ now. 64 - now.k;
+}
+
+abbrev pub jpeg-decode_ac_refine {𝓁} : jpeg-decode_ac_refine-given {𝓁, _}
+jpeg-decode_ac_refine = record {
+  ac_ref_outer = λ _. ⊤;
+  ac_ref_outer-measure = λ now. 64 - now.k;
+  ac_ref_inner = λ now. now.k_start ≤ now.k;
+  ac_ref_inner-measure = λ now. 64 - now.k;
+  ac_ref_eob = λ _. ⊤;
+  ac_ref_eob-measure = λ now. 64 - now.k;
+}
+
+abbrev pub jpeg-idct_block {𝓁} : jpeg-idct_block-given {𝓁, _}
+jpeg-idct_block = record {
+  idct_y = λ now. now.y ≤ 8;
+  idct_y-measure = λ now. 8 - now.y;
+  idct_x = λ now. now.x ≤ 8;
+  idct_x-measure = λ now. 8 - now.x;
+  idct_u = λ now. now.u ≤ 8;
+  idct_u-measure = λ now. 8 - now.u;
+  idct_oy = λ now. now.oy ≤ 8;
+  idct_oy-measure = λ now. 8 - now.oy;
+  idct_ox = λ now. now.ox ≤ 8;
+  idct_ox-measure = λ now. 8 - now.ox;
+  idct_v = λ now. now.v ≤ 8;
+  idct_v-measure = λ now. 8 - now.v;
+}
+
+abbrev pub jpeg-decode_scan {𝓁} : jpeg-decode_scan-given {𝓁, _}
+jpeg-decode_scan = record {
+  scan_by = λ now. now.by ≤ now.bh;
+  scan_by-measure = λ now. now.bh - now.by;
+  scan_bx = λ now. now.bx ≤ now.bw;
+  scan_bx-measure = λ now. now.bw - now.bx;
+  scan_my = λ now. now.my ≤ now.mcus_y;
+  scan_my-measure = λ now. now.mcus_y - now.my;
+  scan_mx = λ now. now.mx ≤ now.mcus_x;
+  scan_mx-measure = λ now. now.mcus_x - now.mx;
+  scan_si = λ now. now.si ≤ now.ns;
+  scan_si-measure = λ now. now.ns - now.si;
+  scan_vy = λ now. now.vy ≤ now.comp.v_samp;
+  scan_vy-measure = λ now. now.comp.v_samp - now.vy;
+  scan_hx = λ now. now.hx ≤ now.comp.h_samp;
+  scan_hx-measure = λ now. now.comp.h_samp - now.hx;
+}
+
+abbrev pub jpeg-decode_jpeg {𝓁} : jpeg-decode_jpeg-given {𝓁, _}
+jpeg-decode_jpeg = record {
+  jpg_markers = λ now. (now.pos ≤ length now.bytes.now) × (now.width ≤ 16384) × (now.height ≤ 16384);
+  jpg_ff = λ now. (now.pos_start ≤ now.pos) × (now.pos ≤ length now.bytes.now);
+  jpg_dqt = λ now. now.p ≤ now.seg_end;
+  jpg_dqt_i = λ now. (now.i ≤ 64) × (now.p_after1 ≤ now.p) × (now.p ≤ now.seg_end);
+  jpg_dht = λ now. now.p ≤ now.seg_end;
+  jpg_dht_b = λ now. (now.b ≤ 17) × (now.p_after1 ≤ now.p) × (now.p ≤ now.seg_end);
+  jpg_sof1 = λ now. now.i ≤ now.nf;
+  jpg_sof2 = λ now. now.i ≤ now.nf;
+  jpg_sos_i = λ now. now.i ≤ now.ns;
+  jpg_sos_ci = λ now. now.ci ≤ length now.comps;
+  jpg_qchk = λ now. now.ci ≤ length now.comps;
+  jpg_idct_ci = λ now. now.ci ≤ length now.comps;
+  jpg_idct_by = λ now. now.by ≤ now.comp.blocks_y;
+  jpg_idct_bx = λ now. now.bx ≤ now.comp.blocks_x;
+  jpg_idct_py = λ now. now.py ≤ 8;
+  jpg_idct_px = λ now. now.px ≤ 8;
+  jpg_y = λ now.
+    (now.y ≤ now.height)
+    × (now.width ≤ 16384)
+    × (now.height ≤ 16384)
+    × (length now.pixels ≡ now.y * now.width * 4);
+  jpg_x = λ now.
+    (now.x ≤ now.width)
+    × (now.y < now.height)
+    × (now.width ≤ 16384)
+    × (now.height ≤ 16384)
+    × (length now.pixels ≡ (now.y * now.width + now.x) * 4);
+}
