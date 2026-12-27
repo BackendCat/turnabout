@@ -175,13 +175,18 @@ def check_photos():
 def check_models():
     square = [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)]
     write_glb("square.glb", square, [0, 1, 2, 0, 2, 3])
-    wanted = printed("square.glb").stdout
+
+    def drawing(name):
+        answer = printed(name)
+        check(answer.returncode == 0 and answer.stdout, f"{name} gave no drawing: {answer.stderr}")
+        return answer.stdout
+
+    wanted = drawing("square.glb")
     lit = sum(pixel is not None and max(pixel) > 90 for line in shown("square.glb") for pixel in line)
     check(lit > 500, f"a square lights {lit} pixels")
 
     def is_square(name, what):
-        answer = printed(name)
-        check(answer.stdout == wanted, f"{what} is not the square: {answer.stderr or 'another picture'}")
+        check(drawing(name) == wanted, f"{what} is not the square")
 
     write_glb("strip.glb", square, [0, 1, 3, 2], mode=5)
     is_square("strip.glb", "a strip")
@@ -194,7 +199,7 @@ def check_models():
     corner = [(-1, -1, 0), (1, -1, 0), (-1, 1, 0)]
     write_glb("corner.glb", corner, [0, 1, 2])
     write_glb("other.glb", [(-x, -y, z) for x, y, z in corner], [0, 1, 2], node={"rotation": [0, 0, 1, 0]})
-    check(printed("corner.glb").stdout == printed("other.glb").stdout != wanted, "a node that is turned is shown as it was")
+    check(drawing("corner.glb") == drawing("other.glb") != wanted, "a node that is turned is shown as it was")
 
     elsewhere = {"count": 1, "indices": {"bufferView": 1, "componentType": 5121}, "values": {"bufferView": 0}}
     write_glb("sparse.glb", square, [0, 1, 2], accessor={"sparse": elsewhere})
