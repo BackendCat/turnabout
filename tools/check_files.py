@@ -221,23 +221,26 @@ def check_image_limits():
         with open(name, "wb") as file:
             file.write(data)
         textured_square("strip.glb", data, "image/" + kind)
-        for path in (name, "strip.glb"):
-            answer = printed(path)
+        photo = printed(name)
+        model = printed("strip.glb")
+        for path, answer in [(name, photo), ("strip.glb", model)]:
             if error is None:
                 check(answer.returncode == 0 and answer.stdout, f"{path} was refused: {answer.stderr}")
             else:
                 check(answer.returncode == 1 and not answer.stdout and error in answer.stderr,
                       f"{path} should give {error}, got status {answer.returncode} and {answer.stderr}")
+        return model.stdout
 
     def png(width, height):
         # One filter byte and one bit per pixel in each row.
         return png_bytes(width, height, 1, 0, bytes(height * (1 + (width + 7) // 8)))
 
     for side in (16385, 65535):
-        check_both("png", png(side, 1))
-        check_both("png", png(1, side))
-        check_both("jpeg", grey_jpeg(1, side))
-        check_both("jpeg", grey_jpeg(side, 1))
+        for width, height in [(side, 1), (1, side)]:
+            black = check_both("png", png(width, height))
+            grey = check_both("jpeg", grey_jpeg(width, height))
+            # A GLB can open even if the viewer drops its texture.
+            check(black != grey, f"the {width} x {height} texture made no difference")
 
     for width, height in [(65536, 1), (1, 65536)]:
         error = f"too large: {width} x {height} pixels, and the limit is 65535 on each side".encode()

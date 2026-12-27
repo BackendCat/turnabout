@@ -1,6 +1,6 @@
 # What turnabout promises
 
-These rows cover the regular Linux build of version 0.3.5. Nothing in the [optional archives](portable.md) is proved. The application is built without proofs, so most promises rest on tests.
+These rows cover the regular Linux build from this source tree. Nothing in the [optional archives](portable.md) is proved. The application is built without proofs, so most promises rest on tests.
 AnTT checked that `keys`, `photo`, `shell`, `y4m` and four methods of `Room` return without panic.
 Separate proofs cover the [file readers](ratshade.md) on success and drawing in raisedot. *Tests* are functions in `tools/check_files.py`, `check_ends.py`, `check_film.py` and `check_redraw.py`, or in a crate's
 `src/tests.rt`, named `file: function`. **Nothing, tried by hand**: it held when somebody tried it, and no check of ours holds it. **Nothing**: not even that.
