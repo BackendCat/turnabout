@@ -89,13 +89,17 @@ def check(run, look):
     run.press(b" ")
     changed = run.terminal
 
-    # The bytes of a frame that was on its way when the size changed are for the old size, so wait for a quiet moment.
-    run.resize((40, 12))
-    run.watch(0.4)
-    small = run.terminal
-    run.resize((90, 30))
-    run.watch(0.4)
-    whole = run.terminal
+    def resized(size):
+        run.resize(size)
+        # The new terminal has no modes until the first frame. Mode 2026 ends with the frame.
+        end = time.monotonic() + 3
+        while run.terminal.modes.get(2026) is not False:
+            assert time.monotonic() < end, f"look {look}: no complete frame at {size}"
+            run.watch(0.05)
+        return run.terminal
+
+    small = resized((40, 12))
+    whole = resized((90, 30))
 
     for name, terminal in [("changed", changed), ("small", small), ("whole", whole)]:
         shown, keys = drawn(terminal)
